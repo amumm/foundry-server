@@ -21,7 +21,9 @@ Hooks.once("init", () => {
   const pact = CONFIG.DND5E.spellcasting?.pact;
   if ( pact?.progression ) pact.progression.profaneSoul = { label: "Profane Soul", divisor: 1 };
 
+  registerSettings();
   wrapGetRollData();
+  wrapAttackData();
   globalThis.BloodHunter = BloodHunter;
 });
 
@@ -66,6 +68,7 @@ function wrapGetRollData() {
       faces: die?.faces ?? 4,
       maledictBonus: Number(this.flags?.[MODULE_ID]?.maledictBonus ?? 0) || 0
     };
+    data.lycan = lycanData(this);
     return data;
   }
 
@@ -381,6 +384,8 @@ async function handleBrandRetaliation(workflow) {
 
 const BloodHunter = {
   clearRites,
+  syncActor,
+  configureHybridForms,
 
   async applyBrand(hunter, targetToken) {
     const targetActor = targetToken.actor;
@@ -439,6 +444,10 @@ const BloodHunter = {
       }
     }
 
+    if ( isHybrid(actor) && (workflow.activity?.actionType === "mwak") ) {
+      bonuses.push({ damageRoll: String(lycanData(actor).feralMight), flavor: "Feral Might" });
+    }
+
     const mode = workflow.attackMode ?? workflow.attackRoll?.options?.attackMode ?? "";
     if ( (item?.type === "weapon") && bhFlag(actor, "dueling") && (workflow.activity?.actionType === "mwak")
       && (mode !== "twoHanded") ) {
@@ -456,3 +465,595 @@ const BloodHunter = {
     return bonuses;
   }
 };
+
+/* -------------------------------------------- */
+/*  Settings                                    */
+/* -------------------------------------------- */
+
+function registerSettings() {
+  const refreshActors = () => {
+    for ( const actor of game.actors ?? [] ) {
+      if ( !isBH(actor) ) continue;
+      actor.reset();
+      actor.render(false);
+    }
+  };
+
+  game.settings.register(MODULE_ID, "stalkerSpeedMode", {
+    name: "Stalker's Prowess speed",
+    hint: "When the Lycan's +10 ft speed from Stalker's Prowess applies. The rules give it at all times from 7th level.",
+    scope: "world",
+    config: true,
+    type: String,
+    choices: {
+      always: "Always (rules as written)",
+      hybrid: "Only while in hybrid form"
+    },
+    default: "always",
+    onChange: refreshActors
+  });
+
+  game.settings.register(MODULE_ID, "autoSyncFeatures", {
+    name: "Update Blood Hunter features automatically",
+    hint: "When the module is updated, the GM's client refreshes the Blood Hunter features already on characters "
+      + "(activities, effects and descriptions) from the compendiums. Uses spent and enabled/disabled toggles are kept.",
+    scope: "world",
+    config: true,
+    type: Boolean,
+    default: true
+  });
+
+  game.settings.register(MODULE_ID, "syncedVersion", {
+    scope: "world",
+    config: false,
+    type: String,
+    default: ""
+  });
+}
+
+function setting(key, fallback) {
+  try {
+    return game.settings.get(MODULE_ID, key);
+  } catch(err) {
+    return fallback;
+  }
+}
+
+/* -------------------------------------------- */
+/*  Lycan helpers                               */
+/* -------------------------------------------- */
+
+const HYBRID_FLAG_KEY = `flags.${MODULE_ID}.lycanHybrid`;
+
+function isHybridEffect(effect) {
+  return effect?.changes?.some(c => c.key === HYBRID_FLAG_KEY) ?? false;
+}
+
+function isHybrid(actor) {
+  if ( !actor ) return false;
+  if ( actor.flags?.[MODULE_ID]?.lycanHybrid ) return true;
+  return actor.effects?.some(e => !e.disabled && isHybridEffect(e)) ?? false;
+}
+
+function wearingHeavyArmor(actor) {
+  return actor?.items?.some(i => (i.type === "equipment") && i.system?.equipped
+    && (i.system?.type?.value === "heavy")) ?? false;
+}
+
+/** Numbers used by the Lycan's effects and attacks. Exposed in roll data as @lycan. */
+function lycanData(actor) {
+  const level = bhLevel(actor);
+  const hybrid = isHybrid(actor);
+  const hybridOnlySpeed = setting("stalkerSpeedMode", "always") === "hybrid";
+  return {
+    hybrid: hybrid ? 1 : 0,
+    level,
+    feralMight: level >= 18 ? 3 : level >= 11 ? 2 : 1,
+    predatoryBonus: level >= 18 ? 3 : level >= 11 ? 2 : level >= 7 ? 1 : 0,
+    strikeDie: hybrid ? (level >= 11 ? "1d8" : "1d6") : "1",
+    resilientHide: wearingHeavyArmor(actor) ? 0 : 1,
+    stalkerSpeed: (hybridOnlySpeed && !hybrid) ? 0 : 10
+  };
+}
+
+/** Evaluate a deterministic formula to a number, or null when it can't be. */
+function evalFormula(formula, rollData = {}) {
+  if ( (formula === null) || (formula === undefined) || (formula === "") ) return 0;
+  if ( typeof formula === "number" ) return formula;
+  try {
+    const cleaned = String(formula).trim().replace(/^\+\s*/, "");
+    if ( !cleaned ) return 0;
+    const roll = new Roll(cleaned, rollData);
+    if ( !roll.isDeterministic ) return null;
+    return roll.evaluateSync().total;
+  } catch(err) {
+    return null;
+  }
+}
+
+const signed = n => (n >= 0 ? `+${n}` : `${n}`);
+
+/* -------------------------------------------- */
+/*  Hemocraft die penalties                     */
+/* -------------------------------------------- */
+
+const HP_TARGET = "attributes.hp.value";
+const PENALTY_KEY = `${MODULE_ID}HemocraftPenalty`;
+
+/**
+ * Take hit point costs (rites, amplified curses) out of dnd5e's silent consumption and roll them ourselves, so the
+ * hemocraft die always rolls publicly in chat.
+ */
+Hooks.on("dnd5e.preActivityConsumption", (activity, usageConfig) => {
+  if ( !isBH(activity?.actor) || (usageConfig.consume === false) ) return;
+  const targets = activity.consumption?.targets ?? [];
+  const hpIndexes = [];
+  targets.forEach((t, i) => {
+    if ( (t.type === "attribute") && (t.target === HP_TARGET) ) hpIndexes.push(i);
+  });
+  if ( !hpIndexes.length ) return;
+
+  if ( (usageConfig.consume === true) || (usageConfig.consume === undefined) ) {
+    usageConfig.consume = { action: true, resources: true, spellSlot: true };
+  }
+  const all = Array.from(targets.keys());
+  const res = usageConfig.consume.resources;
+  const selected = (res === true) ? all : (Array.isArray(res) ? res : (res ? Array.from(res) : []));
+  const penalties = hpIndexes.filter(i => selected.includes(i)).map(i => targets[i].value);
+  usageConfig.consume.resources = selected.filter(i => !hpIndexes.includes(i));
+  if ( penalties.length ) usageConfig[PENALTY_KEY] = penalties;
+});
+
+Hooks.on("dnd5e.postActivityConsumption", (activity, usageConfig) => {
+  const penalties = usageConfig[PENALTY_KEY];
+  if ( !penalties?.length ) return;
+  delete usageConfig[PENALTY_KEY];
+  rollHemocraftPenalty(activity, penalties).catch(err => console.error(`${MODULE_ID} | Hemocraft penalty failed`, err));
+});
+
+async function rollHemocraftPenalty(activity, formulas) {
+  const actor = activity.actor;
+  for ( const formula of formulas ) {
+    const roll = await new Roll(String(formula), activity.getRollData()).evaluate();
+    const before = actor.system.attributes.hp.value;
+    const after = Math.max(0, before - roll.total);
+    await roll.toMessage({
+      speaker: ChatMessage.getSpeaker({ actor }),
+      flavor: `<strong>Hemocraft Penalty</strong> (${activity.item.name})<br>${actor.name} loses ${roll.total} hit points `
+        + `(${before} → ${after}). This loss can't be reduced.`,
+      flags: { [MODULE_ID]: { hemocraftPenalty: true } }
+    }, { rollMode: CONST.DICE_ROLL_MODES.PUBLIC });
+    await actor.update({ "system.attributes.hp.value": after });
+  }
+}
+
+/* -------------------------------------------- */
+/*  Hybrid transformation                       */
+/* -------------------------------------------- */
+
+const hybridSnapshots = new Map();
+
+function snapshot(actor) {
+  return {
+    ac: actor.system.attributes?.ac?.value,
+    speed: actor.system.attributes?.movement?.walk
+  };
+}
+
+Hooks.on("preCreateActiveEffect", (effect) => {
+  if ( (effect.parent instanceof Actor) && isHybridEffect(effect) ) hybridSnapshots.set(effect.parent.uuid, snapshot(effect.parent));
+});
+Hooks.on("preDeleteActiveEffect", (effect) => {
+  if ( (effect.parent instanceof Actor) && isHybridEffect(effect) && !effect.disabled ) {
+    hybridSnapshots.set(effect.parent.uuid, snapshot(effect.parent));
+  }
+});
+Hooks.on("preUpdateActiveEffect", (effect, changes) => {
+  if ( (effect.parent instanceof Actor) && isHybridEffect(effect) && ("disabled" in changes) ) {
+    hybridSnapshots.set(effect.parent.uuid, snapshot(effect.parent));
+  }
+});
+
+Hooks.on("createActiveEffect", (effect, options, userId) => {
+  if ( (userId !== game.user.id) || !(effect.parent instanceof Actor) || !isHybridEffect(effect) || effect.disabled ) return;
+  onHybridChange(effect.parent, true).catch(err => console.error(`${MODULE_ID} | Hybrid start failed`, err));
+});
+Hooks.on("deleteActiveEffect", (effect, options, userId) => {
+  if ( (userId !== game.user.id) || !(effect.parent instanceof Actor) || !isHybridEffect(effect) || effect.disabled ) return;
+  onHybridChange(effect.parent, false).catch(err => console.error(`${MODULE_ID} | Hybrid end failed`, err));
+});
+Hooks.on("updateActiveEffect", (effect, changes, options, userId) => {
+  if ( (userId !== game.user.id) || !(effect.parent instanceof Actor) || !isHybridEffect(effect) ) return;
+  if ( !("disabled" in changes) ) return;
+  onHybridChange(effect.parent, !effect.disabled).catch(err => console.error(`${MODULE_ID} | Hybrid toggle failed`, err));
+});
+
+async function onHybridChange(actor, transformed) {
+  const before = hybridSnapshots.get(actor.uuid) ?? {};
+  hybridSnapshots.delete(actor.uuid);
+  const swapped = await applyHybridArt(actor, transformed ? "hybrid" : "normal");
+  await postHybridSummary(actor, transformed, before, snapshot(actor), swapped);
+}
+
+async function postHybridSummary(actor, transformed, before, after, swapped) {
+  const ly = lycanData(actor);
+  const ac = actor.system.attributes.ac;
+  const lines = [];
+  const change = (label, a, b, suffix = "") => {
+    if ( (a === undefined) || (a === b) ) return `${label} ${b}${suffix}`;
+    return `${label} ${a}${suffix} → <strong>${b}${suffix}</strong>`;
+  };
+  lines.push(change("AC", before.ac, after.ac) + (transformed ? ` (Resilient Hide ${signed(ly.resilientHide)})` : ""));
+  lines.push(change("Speed", before.speed, after.speed, " ft")
+    + ((transformed && (setting("stalkerSpeedMode", "always") === "hybrid") && hasFeature(actor, "ly-stalkers-prowess"))
+      ? " (Stalker's Prowess +10)" : ""));
+  if ( transformed ) {
+    lines.push(`Feral Might: ${signed(ly.feralMight)} melee damage, advantage on Strength checks and saves`);
+    lines.push("Resilient Hide: resistance to bludgeoning, piercing and slashing");
+    const strike = `Predatory Strikes: ${ly.strikeDie} slashing/bludgeoning`;
+    lines.push(ly.predatoryBonus && hasFeature(actor, "ly-stalkers-prowess")
+      ? `${strike}, ${signed(ly.predatoryBonus)} to hit (Improved Predatory Strikes)` : strike);
+  }
+
+  const warnings = [];
+  if ( transformed && (ac.calc === "flat") ) {
+    warnings.push("Your AC is set to <em>Flat</em> on the sheet, which ignores bonuses, so Resilient Hide can't apply. "
+      + "Switch the AC calculation to Equipped Armor or Natural Armor.");
+  }
+  if ( transformed && wearingHeavyArmor(actor) ) warnings.push("You are wearing heavy armor, so Resilient Hide gives no AC.");
+  if ( transformed && !actor.items.some(i => i.system.identifier === "ly-predatory-strikes") ) {
+    warnings.push("Predatory Strikes isn't on your sheet yet. Ask the GM to click <em>Update Blood Hunter Features</em> "
+      + "in your sheet header.");
+  }
+  if ( !swapped && hasFeature(actor, "ly-hybrid-transformation") && !bhFlag(actor, "forms")?.hybrid ) {
+    warnings.push("Set your hybrid and normal art with the <em>Hybrid Forms</em> button in your sheet header to swap "
+      + "your portrait and token automatically.");
+  }
+
+  const title = transformed ? `${actor.name} transforms into hybrid form` : `${actor.name} reverts to normal form`;
+  await ChatMessage.create({
+    speaker: ChatMessage.getSpeaker({ actor }),
+    content: `<p><strong>${title}</strong></p><ul>${lines.map(l => `<li>${l}</li>`).join("")}</ul>`
+      + warnings.map(w => `<p><em>Note:</em> ${w}</p>`).join("")
+  });
+}
+
+/* -------------------------------------------- */
+/*  Hybrid forms: portrait and token art        */
+/* -------------------------------------------- */
+
+async function applyHybridArt(actor, form) {
+  const forms = bhFlag(actor, "forms") ?? {};
+  const target = forms[form];
+  if ( !forms.hybrid?.portrait && !forms.hybrid?.token ) return false;
+  if ( !target?.portrait && !target?.token ) return false;
+  if ( !actor.isOwner ) return false;
+
+  const tokenSrc = target.token || target.portrait;
+  const update = {};
+  if ( target.portrait ) update.img = target.portrait;
+  if ( tokenSrc ) update["prototypeToken.texture.src"] = tokenSrc;
+  await actor.update(update);
+  if ( tokenSrc ) {
+    for ( const token of actor.getActiveTokens(false, true) ) {
+      if ( token.isOwner && (token.texture.src !== tokenSrc) ) await token.update({ "texture.src": tokenSrc });
+    }
+  }
+  return true;
+}
+
+async function configureHybridForms(actor) {
+  if ( !actor?.isOwner ) return;
+  const DialogV2 = foundry.applications.api.DialogV2;
+  const forms = foundry.utils.deepClone(bhFlag(actor, "forms") ?? {});
+  const currentToken = actor.prototypeToken?.texture?.src ?? "";
+  // Nothing configured yet: assume the current art is the hybrid (bear) form.
+  if ( !forms.hybrid && !forms.normal ) forms.hybrid = { portrait: actor.img, token: currentToken };
+  const esc = v => foundry.utils.escapeHTML?.(v ?? "") ?? (v ?? "");
+  const field = (name, label, value) => `
+    <div class="form-group">
+      <label>${label}</label>
+      <div class="form-fields"><file-picker name="${name}" type="image" value="${esc(value)}"></file-picker></div>
+    </div>`;
+  const content = `
+    <p>Pick the art to use in each form. Leave a token blank to use the portrait for the token too.</p>
+    <fieldset><legend>Normal form</legend>
+      ${field("normal.portrait", "Portrait", forms.normal?.portrait)}
+      ${field("normal.token", "Token", forms.normal?.token)}
+    </fieldset>
+    <fieldset><legend>Hybrid form</legend>
+      ${field("hybrid.portrait", "Portrait", forms.hybrid?.portrait)}
+      ${field("hybrid.token", "Token", forms.hybrid?.token)}
+    </fieldset>`;
+  const result = await DialogV2.input({
+    window: { title: `Hybrid Forms: ${actor.name}` },
+    position: { width: 520 },
+    content,
+    ok: { label: "Save", icon: "fa-solid fa-floppy-disk" },
+    rejectClose: false
+  });
+  if ( !result ) return;
+  const data = foundry.utils.expandObject(result);
+  await actor.setFlag(MODULE_ID, "forms", {
+    normal: { portrait: data.normal?.portrait ?? "", token: data.normal?.token ?? "" },
+    hybrid: { portrait: data.hybrid?.portrait ?? "", token: data.hybrid?.token ?? "" }
+  });
+  await applyHybridArt(actor, isHybrid(actor) ? "hybrid" : "normal");
+  ui.notifications.info(`Saved hybrid form art for ${actor.name}.`);
+}
+
+/* -------------------------------------------- */
+/*  Sheet header buttons                        */
+/* -------------------------------------------- */
+
+Hooks.on("getHeaderControlsActorSheetV2", (app, controls) => {
+  const actor = app.document;
+  if ( !isBH(actor) ) return;
+  if ( actor.isOwner && hasFeature(actor, "ly-hybrid-transformation") ) {
+    controls.push({
+      action: "bloodHunterHybridForms",
+      icon: "fa-solid fa-paw",
+      label: "Hybrid Forms",
+      onClick: () => configureHybridForms(actor)
+    });
+  }
+  if ( game.user.isGM ) {
+    controls.push({
+      action: "bloodHunterSync",
+      icon: "fa-solid fa-arrows-rotate",
+      label: "Update Blood Hunter Features",
+      onClick: () => syncActor(actor, { notify: true })
+    });
+  }
+});
+
+/* -------------------------------------------- */
+/*  Labeled attack roll bonuses                 */
+/* -------------------------------------------- */
+
+function wrapAttackData() {
+  const AttackData = globalThis.dnd5e?.dataModels?.activity?.AttackActivityData;
+  if ( !AttackData?.prototype?.getAttackData ) return;
+  const label = function(result, options) {
+    try {
+      labelAttackParts(this, result, options ?? {});
+    } catch(err) {
+      console.warn(`${MODULE_ID} | Could not label attack bonuses`, err);
+    }
+    return result;
+  };
+  const target = "dnd5e.dataModels.activity.AttackActivityData.prototype.getAttackData";
+  if ( globalThis.libWrapper ) {
+    libWrapper.register(MODULE_ID, target, function(wrapped, ...args) {
+      return label.call(this, wrapped(...args), args[0]);
+    }, "WRAPPER");
+  } else {
+    const original = AttackData.prototype.getAttackData;
+    AttackData.prototype.getAttackData = function(...args) {
+      return label.call(this, original.apply(this, args), args[0]);
+    };
+  }
+}
+
+const isPlainNumber = v => (typeof v === "number") || /^\s*[+-]?\s*\d+(\.\d+)?\s*$/.test(String(v ?? ""));
+const cleanLabel = text => String(text).replace(/[[\]{}]/g, "").trim();
+
+/**
+ * Rewrite "1d20 + @mod + @prof + @actorBonus" as "1d20 + 4[STR] + 3[Proficiency] + 2[Archery]" and add the module's
+ * own bonuses as labeled terms.
+ */
+function labelAttackParts(activity, { parts, data }, { attackMode } = {}) {
+  const actor = activity.actor;
+  if ( !isBH(actor) || !Array.isArray(parts) || !data ) return;
+
+  const abilityKey = activity.ability ?? activity.attack?.ability;
+  const abilityLabel = CONFIG.DND5E.abilities?.[abilityKey]?.abbreviation?.toUpperCase() ?? "Ability";
+  const labels = {
+    mod: abilityLabel, prof: "Proficiency", bonus: "Attack bonus",
+    weaponMagic: "Magic weapon", ammoMagic: "Magic ammunition", toHit: "Attack bonus"
+  };
+
+  for ( let i = 0; i < parts.length; i++ ) {
+    const match = /^@(\w+)$/.exec(parts[i]);
+    if ( !match ) continue;
+    const key = match[1];
+    if ( key === "actorBonus" ) {
+      const split = splitActorAttackBonus(activity, data, attackMode);
+      if ( split ) parts.splice(i, 1, ...split);
+      continue;
+    }
+    if ( !(key in labels) ) continue;
+    if ( (key === "prof") || isPlainNumber(data[key]) ) parts[i] = `@${key}[${labels[key]}]`;
+  }
+
+  // Improved Predatory Strikes
+  const unarmed = (activity.attack?.type?.classification === "unarmed")
+    || (activity.item?.system?.identifier === "ly-predatory-strikes");
+  const ly = data.lycan ?? lycanData(actor);
+  if ( unarmed && ly.hybrid && (ly.predatoryBonus > 0) && hasFeature(actor, "ly-stalkers-prowess") ) {
+    data.bhPredatory = ly.predatoryBonus;
+    parts.push("@bhPredatory[Improved Predatory Strikes]");
+  }
+}
+
+/** Split the actor's global attack bonus into one labeled term per active effect. */
+function splitActorAttackBonus(activity, data, attackMode) {
+  const actor = activity.actor;
+  const total = evalFormula(data.actorBonus, data);
+  if ( total === null ) return null;
+  const type = activity.getActionType?.(attackMode) ?? activity.actionType;
+  const key = `system.bonuses.${type}.attack`;
+  const contributions = [];
+  let ok = true;
+  for ( const effect of actor.appliedEffects ?? [] ) {
+    for ( const c of effect.changes ?? [] ) {
+      if ( c.key !== key ) continue;
+      const value = evalFormula(c.value, data);
+      if ( (c.mode !== CONST.ACTIVE_EFFECT_MODES.ADD) || (value === null) ) ok = false;
+      else if ( value ) contributions.push({ label: cleanLabel(effect.name), value });
+    }
+  }
+  const sum = contributions.reduce((acc, c) => acc + c.value, 0);
+  if ( !ok || !contributions.length || (sum !== total) ) {
+    if ( !total ) return null;
+    data.bhActorBonus = total;
+    return ["@bhActorBonus[Other bonuses]"];
+  }
+  return contributions.map((c, i) => {
+    data[`bhAttack${i}`] = c.value;
+    return `@bhAttack${i}[${c.label}]`;
+  });
+}
+
+/* -------------------------------------------- */
+/*  Dark Augmentation on saving throws          */
+/* -------------------------------------------- */
+
+Hooks.on("dnd5e.preRollSavingThrowV2", (config) => {
+  try {
+    const actor = config.subject;
+    const ability = config.ability;
+    if ( !isBH(actor) || !["str", "dex", "con"].includes(ability) || !hasFeature(actor, "dark-augmentation") ) return;
+    const roll = config.rolls?.[0];
+    if ( !roll?.parts ) return;
+    roll.data ??= {};
+    const amount = Math.max(1, hemocraft(actor).mod);
+    const key = `${ability}SaveBonus`;
+    const index = roll.parts.indexOf(`@${key}`);
+    roll.data.bhDarkAug = amount;
+    if ( index < 0 ) {
+      // The effect isn't applying (an older copy of the feature); add the bonus here so it is never lost.
+      roll.parts.push("@bhDarkAug[Dark Augmentation]");
+      return;
+    }
+    const total = evalFormula(roll.data[key], roll.data);
+    if ( total === null ) return;
+    const replacement = ["@bhDarkAug[Dark Augmentation]"];
+    if ( total !== amount ) {
+      roll.data.bhSaveOther = total - amount;
+      replacement.push("@bhSaveOther[Save bonus]");
+    }
+    roll.parts.splice(index, 1, ...replacement);
+  } catch(err) {
+    console.warn(`${MODULE_ID} | Could not label Dark Augmentation`, err);
+  }
+});
+
+/* -------------------------------------------- */
+/*  Keep characters' features up to date        */
+/* -------------------------------------------- */
+
+let compendiumIndex = null;
+
+async function getCompendiumIndex() {
+  if ( compendiumIndex ) return compendiumIndex;
+  compendiumIndex = new Map();
+  for ( const pack of game.packs ) {
+    if ( (pack.metadata.packageName !== MODULE_ID) || (pack.documentName !== "Item") ) continue;
+    const index = await pack.getIndex({ fields: ["system.identifier", "type"] });
+    for ( const entry of index ) {
+      const identifier = entry.system?.identifier;
+      if ( identifier ) compendiumIndex.set(identifier, { uuid: entry.uuid ?? `Compendium.${pack.collection}.Item.${entry._id}`, type: entry.type });
+    }
+  }
+  return compendiumIndex;
+}
+
+const SYNCED_TYPES = new Set(["feat", "weapon"]);
+const WEAPON_FIELDS = ["damage", "properties", "type", "range", "proficient"];
+
+/**
+ * Refresh the Blood Hunter features already on an actor from the module compendiums, so fixes reach existing
+ * characters. Keeps uses spent and whether each effect is enabled.
+ */
+async function syncActor(actor, { notify = false } = {}) {
+  if ( !isBH(actor) || !actor.isOwner ) return { updated: [], added: [] };
+  const index = await getCompendiumIndex();
+  const updated = [];
+  const added = [];
+
+  for ( const item of actor.items ) {
+    if ( !SYNCED_TYPES.has(item.type) ) continue;
+    const entry = index.get(item.system.identifier);
+    if ( !entry || (entry.type !== item.type) ) continue;
+    const source = await fromUuid(entry.uuid);
+    if ( !source ) continue;
+    const src = source.toObject();
+
+    const update = {
+      _id: item.id,
+      "system.description.value": src.system.description?.value ?? "",
+      "system.activities": src.system.activities ?? {}
+    };
+    for ( const id of Object.keys(item._source.system.activities ?? {}) ) {
+      if ( !(id in (src.system.activities ?? {})) ) update[`system.activities.-=${id}`] = null;
+    }
+    if ( src.system.uses ) {
+      update["system.uses.max"] = src.system.uses.max;
+      update["system.uses.recovery"] = src.system.uses.recovery;
+    }
+    if ( item.type === "feat" ) {
+      update["system.requirements"] = src.system.requirements;
+      update["system.type"] = src.system.type;
+    } else {
+      for ( const field of WEAPON_FIELDS ) update[`system.${field}`] = src.system[field];
+    }
+    await item.update(update);
+
+    const effectUpdates = [];
+    const effectCreates = [];
+    for ( const effect of src.effects ?? [] ) {
+      const existing = item.effects.get(effect._id) ?? item.effects.find(e => e.name === effect.name);
+      const { _id, disabled, _stats, ...rest } = effect;
+      if ( existing ) effectUpdates.push({ ...rest, _id: existing.id });
+      else effectCreates.push(effect);
+    }
+    if ( effectUpdates.length ) await item.updateEmbeddedDocuments("ActiveEffect", effectUpdates);
+    if ( effectCreates.length ) await item.createEmbeddedDocuments("ActiveEffect", effectCreates, { keepId: true });
+    updated.push(item.name);
+  }
+
+  // Features added in later versions of the module
+  const missing = [];
+  if ( hasFeature(actor, "ly-hybrid-transformation") && !hasFeature(actor, "ly-predatory-strikes") ) {
+    missing.push("ly-predatory-strikes");
+  }
+  for ( const identifier of missing ) {
+    const entry = index.get(identifier);
+    const source = entry ? await fromUuid(entry.uuid) : null;
+    if ( !source ) continue;
+    await actor.createEmbeddedDocuments("Item", [game.items.fromCompendium(source)]);
+    added.push(source.name);
+  }
+
+  if ( notify ) {
+    ui.notifications.info(`${actor.name}: updated ${updated.length} Blood Hunter features`
+      + (added.length ? `, added ${added.join(", ")}` : "") + ".");
+  }
+  return { updated, added };
+}
+
+Hooks.once("ready", async () => {
+  if ( !game.user.isActiveGM || !setting("autoSyncFeatures", true) ) return;
+  const version = game.modules.get(MODULE_ID)?.version ?? "";
+  if ( setting("syncedVersion", "") === version ) return;
+  const report = [];
+  for ( const actor of game.actors ) {
+    if ( !isBH(actor) ) continue;
+    try {
+      const { updated, added } = await syncActor(actor);
+      report.push(`<li><strong>${actor.name}</strong>: ${updated.length} features refreshed`
+        + (added.length ? `, added ${added.join(", ")}` : "") + "</li>");
+    } catch(err) {
+      console.error(`${MODULE_ID} | Could not update ${actor.name}`, err);
+      report.push(`<li><strong>${actor.name}</strong>: update failed (see console)</li>`);
+    }
+  }
+  await game.settings.set(MODULE_ID, "syncedVersion", version);
+  if ( report.length ) {
+    await ChatMessage.create({
+      whisper: ChatMessage.getWhisperRecipients("GM"),
+      content: `<p><strong>Blood Hunter ${version}</strong> updated the features on your Blood Hunters:</p><ul>${report.join("")}</ul>`
+    });
+  }
+});
