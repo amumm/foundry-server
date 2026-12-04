@@ -39,7 +39,10 @@ function riteFeat(slug, { name, img, damageType, titleSuffix, requirements = "Bl
     img,
     subtype: "crimsonRite",
     requirements,
-    description: html(description),
+    description: html(`${description}
+
+      <p><em>Automation:</em> activating the rite rolls your hemocraft die publicly in chat and subtracts that many
+      hit points.</p>`),
     activities: [act],
     effects: [ench]
   });

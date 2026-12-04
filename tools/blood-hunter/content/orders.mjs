@@ -1,5 +1,5 @@
 import {
-  DURATION, HEMO_MOD, MODES, activity, castActivity, effect, feat, flagChange, healActivity, html, makeId,
+  DURATION, HEMO_MOD, MODES, activity, attackActivity, castActivity, naturalWeapon, effect, feat, flagChange, healActivity, html, makeId,
   ref, recovery, saveActivity, stats, srdSpell, targetCreature, utilityActivity, uses
 } from "../lib/helpers.mjs";
 
@@ -162,13 +162,18 @@ export default function orderDocs() {
   const hybrid = effect("ly-hybrid-form", {
     name: "Hybrid Transformation",
     img: "icons/creatures/mammals/wolf-howl-moon-gray.webp",
+    description: html(`
+      <strong>Feral Might:</strong> advantage on Strength checks and saves; bonus to melee damage (shown as
+      "Feral Might" on damage rolls).
+      <strong>Resilient Hide:</strong> resistance to bludgeoning, piercing and slashing; +1 AC unless wearing heavy armor.
+      <strong>Predatory Strikes:</strong> use the Predatory Strikes weapon for unarmed strikes.
+    `),
     duration: { seconds: 3600 },
     special: ["shortRest", "longRest"],
     changes: [
       flagChange("advantage.check.str"), flagChange("advantage.save.str"),
-      ["system.bonuses.mwak.damage", ADD, "+ 1"],
       ["system.traits.dr.value", ADD, "bludgeoning"], ["system.traits.dr.value", ADD, "piercing"], ["system.traits.dr.value", ADD, "slashing"],
-      ["system.attributes.ac.bonus", ADD, "+ 1"],
+      ["system.attributes.ac.bonus", ADD, "+ @lycan.resilientHide"],
       ["flags.blood-hunter.lycanHybrid", ADD, "1"]
     ]
   });
@@ -178,20 +183,64 @@ export default function orderDocs() {
     requirements: "Blood Hunter 3 (Order of the Lycan)",
     usesMax: "1",
     recover: [recovery("sr")],
-    description: html(`As a bonus action, transform into a hybrid form for up to 1 hour. See the class text for Predatory Strikes, Bloodlust, and scaling at 11th and 18th level.`),
+    description: html(`
+      As a bonus action, transform into a hybrid form for up to 1 hour. Use the activity again to revert.
+
+      - <strong>Feral Might:</strong> advantage on Strength checks and saving throws, and a bonus to melee damage rolls (+1, +2 at 11th level, +3 at 18th level).
+      - <strong>Resilient Hide:</strong> resistance to nonmagical bludgeoning, piercing and slashing damage, and +1 AC while not wearing heavy armor.
+      - <strong>Predatory Strikes:</strong> your unarmed strikes deal 1d6 slashing or bludgeoning damage (1d8 at 11th level) and can use Dexterity. When you take the Attack action with an unarmed strike, you can make one unarmed strike as a bonus action.
+      - <strong>Bloodlust:</strong> if you start your turn below half your hit points, make a DC 8 Wisdom saving throw.
+
+      <p><em>Automation:</em> the module posts a chat card showing your AC and speed before and after, swaps your
+      portrait and token art (set them with the <strong>Hybrid Forms</strong> button in the sheet header), adds Feral
+      Might to melee damage, and rolls Bloodlust and Lycan Regeneration at the start of your turn.</p>
+    `),
     activities: [utilityActivity("ly-hybrid:toggle", { name: "Hybrid Transformation", activation: "bonus", consume: [uses("", "1")], effects: [hybrid._id], midi: { toggleEffect: true } })],
     effects: [hybrid]
+  }));
+
+  feats.push(naturalWeapon("ly-predatory-strikes", {
+    name: "Predatory Strikes",
+    img: "icons/creatures/claws/claw-bear-paw-swipe-brown.webp",
+    description: html(`
+      Your unarmed strike. It uses the higher of your Strength or Dexterity modifier for attack and damage rolls.
+      Outside hybrid form it deals 1 + that modifier bludgeoning damage.
+
+      While in hybrid form it deals 1d6 slashing or bludgeoning damage (1d8 at 11th level), and Improved Predatory
+      Strikes adds +1 to attack rolls at 7th level (+2 at 11th, +3 at 18th).
+      Your crimson rite can be applied to it.
+
+      <p>Use <strong>Strike</strong> as part of the Attack action and <strong>Bonus Strike</strong> for the extra
+      unarmed strike after you take the Attack action with an unarmed strike.</p>
+    `),
+    damageFormula: "@lycan.strikeDie + @mod",
+    damageTypes: ["slashing", "bludgeoning"],
+    properties: ["fin"],
+    activities: [
+      attackActivity("ly-predatory:strike", { name: "Strike", classification: "unarmed", activation: "action" }),
+      attackActivity("ly-predatory:bonus", {
+        name: "Bonus Strike", classification: "unarmed", activation: "bonus",
+        activationCondition: "Hybrid form, after you take the Attack action with an unarmed strike"
+      })
+    ]
   }));
 
   feats.push(orderFeat("ly-stalkers-prowess", {
     name: "Stalker's Prowess",
     img: "icons/magic/movement/trail-streak-zigzag-yellow.webp",
     requirements: "Blood Hunter 7 (Order of the Lycan)",
-    description: html(`Your speed increases by 10 feet. While in hybrid form you gain +1 to unarmed attack rolls (scaling at 11th and 18th).`),
+    description: html(`
+      Your speed increases by 10 feet, and your long jump distance increases by 10 feet and high jump by 3 feet.
+
+      <strong>Improved Predatory Strikes:</strong> while in hybrid form you gain +1 to attack rolls with unarmed strikes
+      (+2 at 11th level, +3 at 18th level). This shows as "Improved Predatory Strikes" in the attack roll formula.
+
+      <p><em>Automation:</em> the GM can make the speed bonus apply only in hybrid form in the module settings.</p>
+    `),
     effects: [effect("ly-stalker", {
       name: "Stalker's Prowess", transfer: true, showIcon: false,
       img: "icons/magic/movement/trail-streak-zigzag-yellow.webp",
-      changes: [["system.attributes.movement.walk", ADD, "10"], ["flags.blood-hunter.stalkerProwess", ADD, "1"]]
+      changes: [["system.attributes.movement.walk", ADD, "@lycan.stalkerSpeed"], ["flags.blood-hunter.stalkerProwess", ADD, "1"]]
     })]
   }));
 
@@ -325,7 +374,7 @@ export default function orderDocs() {
     img: "icons/creatures/mammals/wolf-howl-moon-gray.webp",
     description: `Blood hunters who harness lycanthropy through the Taming.`,
     advancement: [
-      grant(3, ["ly-heightened-senses", "ly-hybrid-transformation"]),
+      grant(3, ["ly-heightened-senses", "ly-hybrid-transformation", "ly-predatory-strikes"]),
       grant(7, ["ly-stalkers-prowess"]),
       grant(11, ["ly-advanced-transformation"]),
       grant(15, ["ly-brand-voracious"]),

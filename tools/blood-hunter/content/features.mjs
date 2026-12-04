@@ -239,17 +239,22 @@ export default function featureDocs() {
       Starting at 10th level, the magic of hemocraft suffuses your body to permanently reinforce your resilience. Your
       speed increases by 5 feet, and you have a bonus to Strength, Dexterity, and Constitution saving throws equal to
       your Hemocraft modifier (minimum of +1).
+
+      <p><em>Automation:</em> the bonus is always on. It is included in the saving throw totals on your sheet and
+      shows as "Dark Augmentation" in the formula of every Strength, Dexterity and Constitution saving throw.</p>
     `),
     effects: [effect("dark-augmentation:passive", {
       name: "Dark Augmentation",
       img: "icons/magic/control/silhouette-hold-change-blue.webp",
+      description: "+5 ft walking speed; bonus to Strength, Dexterity and Constitution saving throws equal to your Hemocraft modifier (minimum +1).",
       transfer: true,
       showIcon: false,
       changes: [
         ["system.attributes.movement.walk", ADD, "5"],
         ["system.abilities.str.bonuses.save", ADD, `+ ${HEMO_MOD}`],
         ["system.abilities.dex.bonuses.save", ADD, `+ ${HEMO_MOD}`],
-        ["system.abilities.con.bonuses.save", ADD, `+ ${HEMO_MOD}`]
+        ["system.abilities.con.bonuses.save", ADD, `+ ${HEMO_MOD}`],
+        ["flags.blood-hunter.darkAugmentation", ADD, "1"]
       ]
     })]
   }));

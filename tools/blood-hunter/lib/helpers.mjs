@@ -305,3 +305,67 @@ export function feat(slug, {
     _stats: stats()
   };
 }
+
+/** Attack activity sugar. */
+export function attackActivity(seed, {
+  classification = "weapon", attackType = "melee", ability = "", bonus = "", damage = [], includeBase = true, ...rest
+} = {}) {
+  return activity(seed, "attack", {
+    target: targetCreature(),
+    rng: { value: "", units: "", special: "" },
+    ...rest,
+    extra: merge({
+      attack: {
+        ability, bonus, critical: { threshold: null }, flat: false,
+        type: { value: attackType, classification }
+      },
+      damage: { critical: { bonus: "" }, includeBase, parts: damage }
+    }, rest.extra ?? {})
+  });
+}
+
+/**
+ * Build a natural weapon item.
+ */
+export function naturalWeapon(slug, {
+  name, img, description, identifier = slug, damageFormula, damageTypes, properties = [], activities = [],
+  reach = 5, flags = {}
+}) {
+  const doc = feat(slug, { name, img, description, identifier, activities, flags });
+  const { requirements, type, prerequisites, enchant, advancement, ...system } = doc.system;
+  doc.type = "weapon";
+  doc.system = {
+    ...system,
+    type: { value: "natural", baseItem: "" },
+    properties,
+    proficient: 1,
+    equipped: true,
+    identified: true,
+    unidentified: { description: "" },
+    container: null,
+    quantity: 1,
+    weight: { value: 0, units: "lb" },
+    price: { value: 0, denomination: "gp" },
+    rarity: "",
+    attunement: "",
+    attuned: false,
+    armor: { value: null },
+    hp: { value: null, max: null, dt: null, conditions: "" },
+    ammunition: {},
+    magicalBonus: null,
+    mastery: "",
+    range: { value: null, long: null, reach, units: "ft" },
+    damage: {
+      base: {
+        number: null, denomination: 0, bonus: "", types: damageTypes,
+        custom: { enabled: true, formula: damageFormula },
+        scaling: { mode: "", number: 1, formula: "" }
+      },
+      versatile: {
+        number: null, denomination: null, bonus: "", types: [],
+        custom: { enabled: false, formula: "" }, scaling: { mode: "", number: 1, formula: "" }
+      }
+    }
+  };
+  return doc;
+}
