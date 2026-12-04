@@ -24,6 +24,7 @@ Hooks.once("init", () => {
   registerSettings();
   wrapGetRollData();
   wrapAttackData();
+  wrapUnarmedAbilities();
   globalThis.BloodHunter = BloodHunter;
 });
 
@@ -1057,3 +1058,40 @@ Hooks.once("ready", async () => {
     });
   }
 });
+
+/* -------------------------------------------- */
+/*  Unarmed strikes: Strength or Dexterity      */
+/* -------------------------------------------- */
+
+function isUnarmedAttack(activity) {
+  const item = activity?.item;
+  return (activity?.attack?.type?.classification === "unarmed")
+    || ["unarmed-strike", "ly-predatory-strikes"].includes(item?.system?.identifier)
+    || ((item?.system?.type?.value === "natural") && /unarmed/i.test(item?.name ?? ""));
+}
+
+/** Let a Blood Hunter's unarmed strikes use the higher of Strength or Dexterity, like a finesse weapon. */
+function wrapUnarmedAbilities() {
+  const AttackData = globalThis.dnd5e?.dataModels?.activity?.AttackActivityData;
+  if ( !AttackData ) return;
+  const widen = function(abilities) {
+    if ( !isBH(this.actor) || !isUnarmedAttack(this) || (this.attack?.type?.value !== "melee") ) return abilities;
+    const set = new Set(abilities ?? []);
+    set.add("str");
+    set.add("dex");
+    return set;
+  };
+  const target = "dnd5e.dataModels.activity.AttackActivityData.prototype.availableAbilities";
+  if ( globalThis.libWrapper ) {
+    libWrapper.register(MODULE_ID, target, function(wrapped, ...args) {
+      return widen.call(this, wrapped(...args));
+    }, "WRAPPER");
+  } else {
+    const descriptor = Object.getOwnPropertyDescriptor(AttackData.prototype, "availableAbilities");
+    if ( !descriptor?.get ) return;
+    Object.defineProperty(AttackData.prototype, "availableAbilities", {
+      ...descriptor,
+      get() { return widen.call(this, descriptor.get.call(this)); }
+    });
+  }
+}

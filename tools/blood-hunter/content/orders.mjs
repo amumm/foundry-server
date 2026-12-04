@@ -203,10 +203,11 @@ export default function orderDocs() {
     name: "Predatory Strikes",
     img: "icons/creatures/claws/claw-bear-paw-swipe-brown.webp",
     description: html(`
-      Your unarmed strike. Outside hybrid form it deals 1 + Strength modifier bludgeoning damage.
+      Your unarmed strike. It uses the higher of your Strength or Dexterity modifier for attack and damage rolls.
+      Outside hybrid form it deals 1 + that modifier bludgeoning damage.
 
-      While in hybrid form it deals 1d6 slashing or bludgeoning damage (1d8 at 11th level), you can use Dexterity
-      instead of Strength, and Improved Predatory Strikes adds +1 to attack rolls at 7th level (+2 at 11th, +3 at 18th).
+      While in hybrid form it deals 1d6 slashing or bludgeoning damage (1d8 at 11th level), and Improved Predatory
+      Strikes adds +1 to attack rolls at 7th level (+2 at 11th, +3 at 18th).
       Your crimson rite can be applied to it.
 
       <p>Use <strong>Strike</strong> as part of the Attack action and <strong>Bonus Strike</strong> for the extra
