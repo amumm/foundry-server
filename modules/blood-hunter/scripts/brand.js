@@ -1,0 +1,289 @@
+/**
+ * Brand of Castigation and what each order adds to it, plus Hardened Soul.
+ */
+import {
+  BH_CLASS, MODES, MODULE_ID, afterUse, asGM, asPlayerOf, beforeUse, bhFlag, confirm, cureEffects, damageRolled, dealDamage,
+  deleteEffects, distanceBetween, escape, feature, guarded, hasFeature, hemocraft, isBH, midiConfig, named, nameOf, ownActivity,
+  ownEffects, remote, riteOn, sayLine, sceneTokens, sees, struck, tokenFor, useActivity
+} from "./core.js";
+import { isHybrid } from "./data.js";
+import { applyEffect, hasEffect, hunterOf } from "./effects.js";
+
+const BRAND = "brand-of-castigation";
+const RETALIATION = "Brand of Castigation";
+
+const isBranded = (actor, hunter) => ownEffects(actor, "branded", hunter).length > 0;
+
+/* -------------------------------------------- */
+/*  Applying and dismissing                     */
+/* -------------------------------------------- */
+
+/** Every brand a blood hunter has out, in any scene. */
+function brandsOf(hunter) {
+  const actors = new Set(game.actors);
+  for ( const scene of game.scenes ) {
+    for ( const token of scene.tokens ) if ( !token.actorLink && token.actor ) actors.add(token.actor);
+  }
+  return [...actors].flatMap(actor => ownEffects(actor, "branded", hunter));
+}
+
+remote("clearBrands", async hunterUuid => {
+  const brands = brandsOf(fromUuidSync(hunterUuid));
+  await deleteEffects(brands);
+  return brands.length;
+});
+
+/** Brand a creature. A blood hunter has one brand at a time. */
+export async function applyBrand(hunter, token) {
+  const item = feature(hunter, BRAND);
+  if ( !item || !token?.actor ) return;
+  await asGM("clearBrands", hunter.uuid);
+  const changes = [];
+  let note = "";
+  if ( hasFeature(hunter, "brand-of-tethering") ) note += "<p>It can't take the Dash action, and teleporting or leaving the plane triggers the Tether.</p>";
+  if ( hasFeature(hunter, "gs-brand-of-sundering") ) note += "<p>If it is incorporeal, it can't move through creatures or objects.</p>";
+  if ( hasFeature(hunter, "mu-brand-axiom") ) {
+    changes.push(["system.traits.ci.value", MODES.ADD, "invisible"]);
+    note += "<p>It can't be invisible, disguised by illusions or in another form.</p>";
+  }
+  const base = item.effects.find(e => bhFlag(e, "key") === "branded")?.description ?? "";
+  // Before the brand makes it immune to being invisible, or DAE takes that condition away at the same time
+  const illusions = hasFeature(hunter, "mu-brand-axiom") ? token.actor.effects.filter(isIllusion) : [];
+  await cureEffects(illusions);
+  await applyEffect(hunter, item, "branded", token.actor, { changes, description: base + note });
+  await sayLine(hunter, RETALIATION, `${escape(nameOf(token))} is branded.`);
+  if ( illusions.length ) await sayLine(hunter, "Brand of Axiom", `${escape(nameOf(token))} loses ${named(illusions).join(", ")}.`);
+  if ( hasFeature(hunter, "mu-brand-axiom") && isTransformed(token.actor) ) await forceTrueForm(hunter, token);
+}
+
+/** Direction from one token to another, as a compass word. */
+function direction(from, to) {
+  const angle = Math.atan2(to.center.y - from.center.y, to.center.x - from.center.x) * (180 / Math.PI);
+  const words = ["east", "south-east", "south", "south-west", "west", "north-west", "north", "north-east"];
+  return words[Math.round(((angle + 360) % 360) / 45) % 8];
+}
+
+afterUse(async workflow => {
+  const { activity, actor: hunter } = workflow;
+  if ( !isBH(hunter) || (activity?.item?.system.identifier !== BRAND) ) return;
+  if ( activity.name === "Brand" ) {
+    const [target] = workflow.targets ?? [];
+    if ( target ) await applyBrand(hunter, target);
+  }
+  else if ( activity.name === "Dismiss Brand" ) {
+    const count = await asGM("clearBrands", hunter.uuid);
+    await sayLine(hunter, RETALIATION, count ? "the brand fades." : "there is no brand to dismiss.");
+  }
+  else if ( activity.name === "Sense Brand" ) {
+    const mine = tokenFor(hunter);
+    const branded = sceneTokens().find(t => isBranded(t.actor, hunter));
+    await sayLine(hunter, RETALIATION, branded && mine
+      ? `the brand on ${escape(nameOf(branded))} lies to the ${direction(mine, branded)}.`
+      : "your brand is on nobody in this scene.", { whisper: [game.user.id, ...game.users.filter(u => u.isGM).map(u => u.id)] });
+  }
+});
+
+/** After damaging a creature with a rite weapon, offer to brand it. */
+afterUse(async workflow => {
+  const hunter = workflow.actor;
+  if ( !isBH(hunter) || !workflow.activity?.attack || !riteOn(workflow.item) ) return;
+  const item = feature(hunter, BRAND);
+  if ( !item || !(item.system.uses?.value > 0) ) return;
+  const target = hurtBy(workflow).find(t => (t.actor.system.attributes?.hp?.value > 0) && !isBranded(t.actor, hunter));
+  if ( !target ) return;
+  if ( await confirm(RETALIATION, `<p>Brand <strong>${escape(nameOf(target))}</strong>? You can do this once between
+    rests, and it replaces any brand you already have out.</p>`, { yes: "Brand it", no: "Not now", timeout: 60 }) ) {
+    await useActivity(ownActivity(item, "Brand"), { targets: [target] });
+  }
+});
+
+/* -------------------------------------------- */
+/*  Retaliation                                 */
+/* -------------------------------------------- */
+
+/** Tokens that took damage from a workflow. Relies on the dice alone when Midi-QOL didn't work out the damage. */
+export function hurtBy(workflow) {
+  if ( workflow.damageList?.length ) {
+    return workflow.damageList.filter(d => (d.hpDamage > 0) || (d.tempDamage > 0))
+      .map(d => fromUuidSync(d.targetUuid ?? d.tokenUuid ?? "")?.object).filter(t => t?.actor);
+  }
+  if ( !damageRolled(workflow) ) return [];
+  if ( workflow.damageRolls?.every(r => r.options?.type in CONFIG.DND5E.healingTypes) ) return [];
+  const saved = t => workflow.saves?.has(t) && (workflow.activity?.damage?.onSave === "none");
+  const hit = workflow.activity?.attack ? struck(workflow) : [...(workflow.targets ?? [])].filter(t => !saved(t));
+  return hit.filter(t => t.actor);
+}
+
+afterUse(async workflow => {
+  const attacker = workflow.actor;
+  const brands = ownEffects(attacker, "branded");
+  if ( !brands.length || (workflow.flavor === RETALIATION) ) return;
+  const hurt = hurtBy(workflow);
+  const attackerToken = tokenFor(attacker) ?? workflow.token;
+  if ( !hurt.length || !attackerToken ) return;
+
+  for ( const brand of brands ) {
+    const hunter = hunterOf(brand);
+    const hunterToken = tokenFor(hunter);
+    if ( !hunterToken ) continue;
+    const near = t => (t !== attackerToken) && (distanceBetween(t, hunterToken) <= 5) && sees(hunterToken, t);
+    if ( !hurt.some(t => (t.actor === hunter) || near(t)) ) continue;
+    const mult = Number(hunter.system.scale?.[BH_CLASS]?.["brand-mult"]?.value ?? 1) || 1;
+    await dealDamage(hunter, attackerToken, Math.max(1, hemocraft(hunter).mod) * mult, "psychic", RETALIATION);
+  }
+});
+
+/* -------------------------------------------- */
+/*  Brand of Tethering (13)                     */
+/* -------------------------------------------- */
+
+const LEAVES = new RegExp(["teleport", "misty step", "dimension door", "thunder step", "far step", "fey step", "plane shift",
+  "etherealness", "blink", "tree stride", "word of recall", "arcane gate", "transport via plants", "shadow step", "scatter",
+  "astral projection", "\\bgate\\b", "ethereal"].join("|"), "i");
+
+/** Whether using this looks like it moves the user somewhere without crossing the space between. */
+function leaves(activity) {
+  const { item } = activity;
+  const text = (item.system.description?.value ?? "").replace(/<[^>]*>/g, " ");
+  return LEAVES.test(`${item.name} ${activity.name}`) || /\byou (?:can )?(?:magically )?teleport|teleports? (?:up to|to an unoccupied)/i.test(text);
+}
+
+beforeUse(async activity => {
+  const actor = activity.actor;
+  const hunters = ownEffects(actor, "branded").map(hunterOf).filter(h => hasFeature(h, "brand-of-tethering"));
+  if ( !hunters.length || !leaves(activity) ) return;
+  const token = tokenFor(actor);
+  if ( !token ) return;
+  for ( const hunter of hunters ) {
+    const answer = await confirm("Brand of Tethering", `<p>${escape(actor.name)} is branded by ${escape(hunter.name)}. Is it about to
+      teleport or leave this plane with ${escape(activity.item.name)}? If so, the Tether deals 4d6 psychic damage and a failed Wisdom save
+      stops it.</p>`, { yes: "Yes, roll the Tether", no: "No" });
+    if ( !answer ) continue;
+    const failed = await asPlayerOf(hunter, "tether", hunter.uuid, token.document.uuid);
+    if ( failed ) await sayLine(hunter, "Brand of Tethering", `${escape(nameOf(token))} fails to get away and stays where it is.`);
+  }
+});
+
+/** Roll the Tether for its blood hunter. Resolves to whether the creature failed its save. */
+remote("tether", async (hunterUuid, tokenUuid) => {
+  const activity = ownActivity(feature(fromUuidSync(hunterUuid), "brand-of-tethering"), "Tether");
+  const token = fromUuidSync(tokenUuid)?.object;
+  if ( !activity || !token ) return false;
+  const workflow = await useActivity(activity, { targets: [token] });
+  return !!workflow && [...(workflow.failedSaves ?? [])].some(t => t.document.uuid === tokenUuid)
+    && (midiConfig().autoCheckSaves !== "none");
+});
+
+/* -------------------------------------------- */
+/*  Brand of Axiom (Mutant 11)                  */
+/* -------------------------------------------- */
+
+const isIllusion = effect => effect.statuses.has("invisible") || /invisib|disguise|illusion|seeming|mirror image|\bblur\b/i.test(effect.name);
+const isTransformed = actor => !!actor.isPolymorphed || !!actor.getFlag("dnd5e", "isPolymorphed");
+
+async function forceTrueForm(hunter, token) {
+  const item = feature(hunter, "mu-brand-axiom");
+  const workflow = await useActivity(ownActivity(item, "Force True Form"), { targets: [token] });
+  const failed = workflow && (midiConfig().autoCheckSaves !== "none") && workflow.failedSaves?.has(token);
+  if ( failed ) await revert(hunter, item, token);
+}
+
+async function revert(hunter, item, token) {
+  if ( !hasEffect(token.actor, "axiom-stunned", hunter) ) await applyEffect(hunter, item, "axiom-stunned", token.actor);
+  if ( isTransformed(token.actor) ) await asGM("revertForm", token.document.uuid);
+  else await sayLine(hunter, "Brand of Axiom", `${escape(nameOf(token))} returns to its true form.`);
+}
+
+remote("revertForm", async tokenUuid => {
+  const token = fromUuidSync(tokenUuid);
+  // The original form doesn't carry over effects put on the new one
+  const effects = token?.actor?.effects.filter(e => ["branded", "axiom-stunned"].includes(bhFlag(e, "key"))).map(e => e.toObject()) ?? [];
+  const original = await token?.actor?.revertOriginalForm({ renderSheet: false });
+  // An unlinked creature comes back as a new token
+  const actor = (original instanceof TokenDocument ? original.actor : original) ?? token?.actor;
+  const missing = effects.filter(e => !actor.effects.some(o => bhFlag(o, "key") === e.flags[MODULE_ID].key));
+  if ( missing.length ) await actor.createEmbeddedDocuments("ActiveEffect", missing);
+});
+
+afterUse(async workflow => {
+  const { actor: hunter, item } = workflow;
+  if ( !isBH(hunter) || (item?.system.identifier !== "mu-brand-axiom") || workflow.workflowOptions?.bloodHunter ) return;
+  if ( midiConfig().autoCheckSaves === "none" ) return;
+  for ( const token of workflow.failedSaves ?? [] ) await revert(hunter, item, token);
+});
+
+/** A branded creature that takes another form has to save straight away. */
+async function checkNewForm(tokenDocument) {
+  const actor = tokenDocument?.actor;
+  if ( !game.user.isActiveGM || !actor || !isTransformed(actor) ) return;
+  const original = game.actors.get(actor.getFlag("dnd5e", "originalActor"));
+  const brands = [...ownEffects(actor, "branded"), ...(original ? ownEffects(original, "branded") : [])];
+  for ( const brand of brands ) {
+    const hunter = hunterOf(brand);
+    if ( !hasFeature(hunter, "mu-brand-axiom") ) continue;
+    if ( !isBranded(actor, hunter) ) await actor.createEmbeddedDocuments("ActiveEffect", [brand.toObject()]);
+    await asPlayerOf(hunter, "forceTrueForm", hunter.uuid, tokenDocument.uuid);
+    break;
+  }
+}
+
+remote("forceTrueForm", async (hunterUuid, tokenUuid) => {
+  const token = fromUuidSync(tokenUuid)?.object;
+  if ( token ) await forceTrueForm(fromUuidSync(hunterUuid), token);
+});
+
+// An unlinked token's own data changes; a linked one is pointed at a new actor
+Hooks.on("updateActor", guarded("Brand of Axiom", async (actor, changes) => {
+  if ( actor.isToken && changes.flags?.dnd5e?.isPolymorphed ) await checkNewForm(actor.token);
+}));
+Hooks.on("updateToken", guarded("Brand of Axiom", async (token, changes) => {
+  if ( token.actorLink && ("actorId" in changes) ) await checkNewForm(token);
+}));
+
+/* -------------------------------------------- */
+/*  Saves and attacks                           */
+/* -------------------------------------------- */
+
+const setMode = (details, mode, label) => {
+  details[mode] = true;
+  details.modifierTracker?.[mode].add(label);
+  for ( const choice of Object.values(details.advantageByChoice ?? {}) ) choice.tracker?.[mode]?.add(label);
+};
+
+/** Whether failing a save against this activity would charm or frighten. */
+function charmsOrFrightens(activity) {
+  const effects = (activity?.effects ?? []).map(e => e.effect).filter(Boolean);
+  if ( effects.some(e => e.statuses.has("charmed") || e.statuses.has("frightened")) ) return true;
+  const text = (activity?.item?.system.description?.value ?? "").replace(/<[^>]*>/g, " ");
+  return /\b(?:be(?:come)?s?|is|are|or) (?:\w+ )?(?:charmed|frightened)\b|\[\[?\/?(?:charmed|frightened)|&(?:amp;)?Reference\[(?:condition=)?(?:charmed|frightened)/i.test(text);
+}
+
+/** Warlock spells: anything cast with pact magic, or through a patron's Arcana. */
+function isWarlockSpell(item, actor) {
+  if ( item?.type !== "spell" ) return false;
+  if ( item.getFlag("dnd5e", "cachedFor") ) return true;
+  if ( ["pact", "atwill"].includes(item.system.method) ) return true;
+  const casters = Object.values(actor.classes).filter(c => c.spellcasting && (c.spellcasting.progression !== "none"));
+  return casters.length <= 1;
+}
+
+Hooks.on("midi-qol.preTargetSave", (target, workflow, details) => {
+  if ( details.rollType && (details.rollType !== "save") ) return;
+  const actor = target.actor;
+  const activity = workflow.saveActivity ?? workflow.activity;
+  if ( bhFlag(actor, "hardenedSoul") && charmsOrFrightens(activity) ) setMode(details, "advantage", "Hardened Soul");
+  const caster = workflow.actor;
+  if ( isBH(caster) && hasFeature(caster, "ps-brand-sapping") && isBranded(actor, caster) && isWarlockSpell(activity?.item, caster) ) {
+    setMode(details, "disadvantage", "Brand of the Sapping Scar");
+  }
+});
+
+Hooks.on("midi-qol.preAttackRollConfig", workflow => {
+  const actor = workflow?.actor;
+  if ( !isBH(actor) || !bhFlag(actor, "brandVoracious") || !isHybrid(actor) ) return;
+  const [target] = workflow.targets ?? [];
+  if ( isBranded(target?.actor, actor) ) {
+    workflow.attackRollModifierTracker?.advantage.add("Brand of the Voracious");
+  }
+});
+

@@ -1,0 +1,17 @@
+/* Questions the module asks. Long labels wrap, and several choices stack instead of squeezing into one row. */
+.blood-hunter-ask .form-footer {
+  flex-direction: column;
+}
+
+.blood-hunter-ask .form-footer button {
+  height: auto;
+  min-height: var(--button-size, 2rem);
+  white-space: normal;
+}
+
+.blood-hunter-ask .blood-hunter-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 0.25rem 1rem;
+  margin-block: 0.5rem;
+}

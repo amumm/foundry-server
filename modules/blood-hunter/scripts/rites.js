@@ -1,0 +1,176 @@
+/**
+ * Crimson rites: putting one on a weapon, ending it, the Rite of the Dawn's light and Rite Revival.
+ */
+import {
+  MODULE_ID, afterUse, beforeUse, bhFlag, choose, createEffects, deleteEffects, escape, guarded, hasActiveRite,
+  hasFeature, isBH, note, ownEffects, riteOn, riteWeapons, sayLine
+} from "./core.js";
+import { isHybrid } from "./data.js";
+
+const isRite = item => item?.system?.identifier?.startsWith("rite-");
+const PREDATORY = "ly-predatory-strikes";
+
+/** Weapons in hand. A lycan's unarmed strikes also count, as one weapon, while in hybrid form. */
+function weaponsInHand(actor) {
+  return actor.items.filter(i => {
+    if ( i.type !== "weapon" ) return false;
+    if ( i.system.identifier === PREDATORY ) return isHybrid(actor);
+    return i.system.equipped && (i.system.type?.value !== "natural");
+  });
+}
+
+/* -------------------------------------------- */
+/*  Activating                                  */
+/* -------------------------------------------- */
+
+beforeUse(async (activity, { workflow }) => {
+  const actor = activity.actor;
+  if ( !isBH(actor) || !isRite(activity.item) || (activity.type !== "enchant") ) return;
+  const weapons = weaponsInHand(actor);
+  if ( !weapons.length ) {
+    ui.notifications.warn(hasFeature(actor, "ly-hybrid-transformation")
+      ? "Equip a weapon first, or transform to put the rite on your Predatory Strikes."
+      : "Equip a weapon first. A rite goes on a weapon you are holding.");
+    return false;
+  }
+  const slug = activity.item.system.identifier.slice("rite-".length);
+  const id = await choose(activity.item.name, "<p>Which weapon gets the rite?</p>", weapons.map(w => ({
+    value: w.id, label: escape(w._source.name), hint: riteOn(w) ? `replaces ${riteOn(w).name.replace(" (Enchantment)", "")}` : ""
+  })));
+  if ( !id ) return false;
+  const weapon = actor.items.get(id);
+  if ( bhFlag(riteOn(weapon), "rite") === slug ) {
+    ui.notifications.info(`${weapon.name} already has this rite.`);
+    return false;
+  }
+  note(workflow, { weapon: id });
+});
+
+afterUse(async workflow => {
+  const id = workflow.workflowOptions?.bloodHunter?.weapon;
+  const weapon = id ? workflow.actor?.items.get(id) : null;
+  if ( !weapon || !isRite(workflow.item) ) return;
+  const activity = workflow.actor.items.get(workflow.item.id)?.system.activities.get(workflow.activity.id);
+  const profile = activity?.effects[0]?._id;
+  if ( profile ) await activity.applyEnchantment(profile, weapon, { chatMessage: workflow.chatCard, strict: false });
+});
+
+/** A weapon holds one rite at a time. */
+Hooks.on("createActiveEffect", guarded("Starting a rite", async (effect, options, userId) => {
+  const weapon = effect.parent;
+  if ( (userId !== game.user.id) || !bhFlag(effect, "rite") || !(weapon instanceof Item) ) return;
+  const others = weapon.effects.filter(e => (e.id !== effect.id) && bhFlag(e, "rite"));
+  if ( others.length ) await weapon.deleteEmbeddedDocuments("ActiveEffect", others.map(e => e.id));
+  if ( (bhFlag(effect, "rite") === "dawn") && weapon.actor ) await startDawn(weapon.actor, effect);
+}));
+
+Hooks.on("deleteActiveEffect", guarded("Ending a rite", async (effect, options, userId) => {
+  if ( (userId === game.user.id) && (bhFlag(effect, "rite") === "dawn") ) await endDawn(effect.parent?.actor, effect);
+}));
+
+/** Nobody else gets the benefit of a rite, so it doesn't travel with a weapon that changes hands. */
+Hooks.on("preCreateItem", item => {
+  const effects = item._source.effects ?? [];
+  if ( effects.some(e => bhFlag(e, "rite") && (e.type === "enchantment")) && (item.type === "weapon") ) {
+    item.updateSource({ effects: effects.filter(e => !bhFlag(e, "rite")) }, { recursive: false });
+  }
+});
+
+/* -------------------------------------------- */
+/*  Ending                                      */
+/* -------------------------------------------- */
+
+const ritesOn = weapon => weapon.effects.filter(e => bhFlag(e, "rite"));
+
+export async function clearRites(actor, weapons = actor.items.filter(i => i.type === "weapon")) {
+  for ( const weapon of weapons ) {
+    const rites = ritesOn(weapon);
+    if ( rites.length ) await weapon.deleteEmbeddedDocuments("ActiveEffect", rites.map(e => e.id));
+  }
+}
+
+afterUse(async ({ actor, activity }) => {
+  if ( !isBH(actor) || (activity?.item?.system.identifier !== "crimson-rite") ) return;
+  const weapons = riteWeapons(actor);
+  if ( !weapons.length ) return ui.notifications.info(`${actor.name} has no active crimson rites.`);
+  const choice = weapons.length === 1 ? weapons[0].id : await choose("End a Rite", "<p>Which rite ends?</p>", [
+    ...weapons.map(w => ({ value: w.id, label: escape(w.name) })), { value: "all", label: "All of them" }
+  ]);
+  if ( !choice ) return;
+  const ended = choice === "all" ? weapons : [actor.items.get(choice)];
+  const names = ended.map(w => escape(w.name)).join(", ");
+  await clearRites(actor, ended);
+  await sayLine(actor, "Crimson Rite", `the rite ends on ${names}.`);
+});
+
+Hooks.on("dnd5e.restCompleted", guarded("Ending rites on a rest", async actor => {
+  if ( isBH(actor) && actor.isOwner ) await clearRites(actor);
+}));
+
+/* -------------------------------------------- */
+/*  Rite of the Dawn                            */
+/* -------------------------------------------- */
+
+const LIGHT_KEY = "lightBeforeDawn";
+const isDawnLit = actor => ownEffects(actor, "dawn").length > 0;
+
+async function lightToken(token) {
+  if ( !token?.isOwner || token.getFlag(MODULE_ID, LIGHT_KEY) ) return;
+  const now = token.light.toObject();
+  if ( now.bright >= 20 ) return;
+  await token.update({
+    light: { ...now, bright: 20, dim: Math.max(20, now.dim), color: now.color ?? "#ffe8a3", alpha: 0.3 },
+    [`flags.${MODULE_ID}.${LIGHT_KEY}`]: now
+  });
+}
+
+async function startDawn(actor, rite) {
+  await createEffects(actor, [{
+    name: "Rite of the Dawn",
+    img: rite.img,
+    origin: rite.uuid,
+    description: "Resistance to necrotic damage, and the weapon sheds bright light for 20 feet.",
+    changes: [{ key: "system.traits.dr.value", mode: CONST.ACTIVE_EFFECT_MODES.ADD, value: "necrotic" }],
+    flags: { [MODULE_ID]: { key: "dawn", source: actor.uuid, rite: rite.uuid } }
+  }]);
+  for ( const token of actor.getActiveTokens(false, true) ) await lightToken(token);
+}
+
+async function endDawn(actor, rite) {
+  if ( !actor ) return;
+  await deleteEffects(actor.effects.filter(e => (bhFlag(e, "key") === "dawn") && (bhFlag(e, "rite") === rite.uuid)));
+  if ( isDawnLit(actor) ) return;
+  for ( const token of actor.getActiveTokens(false, true) ) {
+    const before = token.getFlag(MODULE_ID, LIGHT_KEY);
+    if ( before && token.isOwner ) await token.update({ light: before, [`flags.${MODULE_ID}.-=${LIGHT_KEY}`]: null });
+  }
+}
+
+// A token placed while the rite is already burning
+Hooks.on("createToken", guarded("Lighting a token", async token => {
+  if ( game.user.isActiveGM && isDawnLit(token.actor) ) await lightToken(token);
+}));
+
+/* -------------------------------------------- */
+/*  Rite Revival (Ghostslayer 18)               */
+/* -------------------------------------------- */
+
+/** Massive damage kills outright: what is left after reaching 0 is at least the hit point maximum. */
+Hooks.on("dnd5e.preApplyDamage", (actor, amount, updates, options) => {
+  const hp = actor.system.attributes?.hp;
+  if ( hp && (amount - (hp.temp ?? 0) - hp.value >= hp.effectiveMax) ) options.bloodHunterKilled = true;
+});
+
+Hooks.on("preUpdateActor", (actor, changes, options) => {
+  const hp = foundry.utils.getProperty(changes, "system.attributes.hp.value");
+  if ( (hp === undefined) || (hp > 0) || options.bloodHunterKilled || !(actor.system.attributes?.hp?.value > 0) ) return;
+  if ( !hasFeature(actor, "gs-rite-revival") || !hasActiveRite(actor) ) return;
+  foundry.utils.setProperty(changes, "system.attributes.hp.value", 1);
+  options.bloodHunterRiteRevival = true;
+});
+
+Hooks.on("updateActor", guarded("Rite Revival", async (actor, changes, options, userId) => {
+  if ( (userId !== game.user.id) || !options.bloodHunterRiteRevival ) return;
+  await clearRites(actor);
+  await sayLine(actor, "Rite Revival", `${escape(actor.name)}'s crimson rites end and they drop to 1 hit point instead of 0.`);
+}));

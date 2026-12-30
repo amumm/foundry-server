@@ -78,14 +78,27 @@ const change = ([key, mode, value, priority]) => ({
 
 export const flagChange = (flag, value = "1") => [`flags.midi-qol.${flag}`, CUSTOM, value];
 
-export const DURATION = {
-  untilSourceTurnEnd: { duration: { rounds: 1, turns: 1 }, special: ["turnEndSource"] },
-  untilOwnTurnEnd: { duration: { turns: 1 }, special: ["turnEnd"] },
-  untilTargetTurnEnd: { duration: { rounds: 1, turns: 1 }, special: ["turnEnd"] },
-  oneMinute: { duration: { seconds: 60, rounds: 10 } },
-  oneHour: { duration: { seconds: 3600 } },
-  rest: { special: ["shortRest", "longRest"] }
+/**
+ * When an effect ends. Turn-based endings are tracked by the module itself (scripts/effects.js), with or without Times Up; "source" is the blood hunter and "target" is the creature carrying the effect.
+ */
+export const EXPIRES = {
+  sourceTurnEnd: "sourceTurnEnd",
+  sourceNextTurnEnd: "sourceNextTurnEnd",
+  sourceNextTurnStart: "sourceNextTurnStart",
+  targetTurnEnd: "targetTurnEnd",
+  targetNextTurnEnd: "targetNextTurnEnd",
+  minute: "minute",
+  rounds: "rounds"
 };
+
+/** Changes that take away every kind of movement. */
+export const noMovement = () => ["walk", "burrow", "climb", "fly", "swim"].map(m => [
+  `system.attributes.movement.${m}`, OVERRIDE, "0"
+]);
+
+/** Midi-QOL "over time" save, rolled at the end of each of the target's turns. The DC is fixed when it is applied. */
+export const saveEnds = (ability, label, extra = "") => ["flags.midi-qol.OverTime", OVERRIDE,
+  `turn=end,saveAbility=${ability},saveDC=${HEMO_DC},saveMagic=true,label=${label}${extra}`];
 
 /**
  * Build an active effect.
@@ -94,8 +107,12 @@ export const DURATION = {
  */
 export function effect(seed, {
   name, img, description = "", changes = [], transfer = false, disabled = false, statuses = [],
-  duration = {}, special = [], stackable = "noneName", flags = {}, type = "base", showIcon = true
+  duration = {}, special = [], stackable = "noneName", flags = {}, type = "base", showIcon = null, key = null,
+  expires = null, own = {}
 }) {
+  own = { ...own };
+  if ( key ) own.key = key;
+  if ( expires ) own.expires = expires;
   return {
     _id: makeId(`effect:${seed}`),
     name,
@@ -114,7 +131,10 @@ export function effect(seed, {
     transfer,
     statuses,
     sort: 0,
-    flags: foundry_merge({ dae: { specialDuration: special, stackable, showIcon } }, flags),
+    flags: foundry_merge({
+      dae: { specialDuration: special, stackable, showIcon: showIcon ?? !transfer },
+      ...(Object.keys(own).length ? { [MODULE_ID]: own } : {})
+    }, flags),
     _stats: stats()
   };
 }
@@ -136,6 +156,9 @@ export const merge = foundry_merge;
 
 export const uses = (target = "", value = "1") => ({ type: "itemUses", target, value: String(value), scaling: { mode: "", formula: "" } });
 export const useMaledict = () => uses("blood-maledict");
+export const useActivity = () => ({ type: "activityUses", target: "", value: "1", scaling: { mode: "", formula: "" } });
+/** A pact magic slot, for something other than casting a spell the usual way. */
+export const usePactSlot = () => ({ type: "attribute", target: "spells.pact.value", value: "1", scaling: { mode: "", formula: "" } });
 export const hpCost = (formula = HEMO_DIE) => ({ type: "attribute", target: "attributes.hp.value", value: formula, scaling: { mode: "", formula: "" } });
 
 export const range = (value, units = "ft") => (value === "self" ? { units: "self", special: "" } : { value: String(value), units, special: "" });
@@ -143,6 +166,17 @@ export const targetCreature = (count = "1") => ({
   template: { count: "", contiguous: false, type: "", size: "", width: "", height: "", units: "ft" },
   affects: { count: String(count), type: "creature", choice: false, special: "" },
   prompt: true
+});
+/** Any number of creatures around the user, picked by the module or by targeting them first. */
+export const targetEach = () => ({
+  template: { count: "", contiguous: false, type: "", size: "", width: "", height: "", units: "ft" },
+  affects: { count: "", type: "creature", choice: true, special: "" },
+  prompt: false
+});
+export const targetNone = () => ({
+  template: { count: "", contiguous: false, type: "", size: "", width: "", height: "", units: "ft" },
+  affects: { count: "", type: "", choice: false, special: "" },
+  prompt: false
 });
 export const targetSelf = () => ({
   template: { count: "", contiguous: false, type: "", size: "", width: "", height: "", units: "ft" },
@@ -164,7 +198,8 @@ export const damagePart = (formula, types) => ({
 const DEFAULT_MIDI = {
   ignoreTraits: [], triggeredActivityId: "none", triggeredActivityConditionText: "",
   triggeredActivityTargets: "targets", triggeredActivityRollAs: "self", confirmTargets: "default",
-  autoTargetType: "any", autoTargetAction: "default", automationOnly: false, otherActivityCompatible: true,
+  autoTargetType: "any", autoTargetAction: "default", automationOnly: false, otherActivityCompatible: false,
+  forceConsumeDialog: "never",
   identifier: "", displayActivityName: true, chooseEffects: false, toggleEffect: false
 };
 
@@ -175,9 +210,9 @@ const DEFAULT_MIDI = {
  * @param {object} data
  */
 export function activity(seed, type, {
-  name = "", img = "", activation = "action", activationCondition = "", consume = [], spellSlot = false,
+  name = "", img = "", activation = "action", activationCondition = "", consume = [], spellSlot = false, scales = false,
   activityUses = null, target = targetSelf(), rng = range("self"), duration = null, effects = [],
-  midi = {}, useCondition = "", effectCondition = "", extra = {}
+  midi = {}, useCondition = "", effectCondition = "", minLevel = null, extra = {}
 } = {}) {
   const base = {
     _id: makeId(`activity:${seed}`),
@@ -186,14 +221,14 @@ export function activity(seed, type, {
     img: img ? icon(img) : "",
     sort: 0,
     activation: { type: activation, value: (activation && !["none", "special", ""].includes(activation)) ? 1 : null, condition: activationCondition, override: false },
-    consumption: { targets: consume, scaling: { allowed: false, max: "" }, spellSlot },
+    consumption: { targets: consume, scaling: { allowed: scales, max: "" }, spellSlot },
     description: { chatFlavor: "" },
     duration: duration ?? { concentration: false, value: "", units: "inst", special: "", override: false },
     effects: effects.map(e => (typeof e === "string" ? { _id: e } : e)),
     range: { ...rng, override: false },
     target: { ...target, override: false },
     uses: activityUses ?? { spent: 0, max: "", recovery: [] },
-    visibility: { identifier: "", level: { min: null, max: null }, requireAttunement: false, requireIdentification: false, requireMagic: false },
+    visibility: { identifier: minLevel ? "blood-hunter" : "", level: { min: minLevel, max: null }, requireAttunement: false, requireIdentification: false, requireMagic: false },
     useConditionText: useCondition,
     useConditionReason: "",
     effectConditionText: effectCondition,
@@ -246,7 +281,7 @@ export function utilityActivity(seed, opts = {}) {
 
 export function castActivity(seed, { spell, level = null, spellSlot = true, ...rest }) {
   return activity(seed, "cast", {
-    activation: "", spellSlot, ...rest,
+    activation: "", spellSlot, target: targetNone(), ...rest,
     extra: {
       spell: {
         uuid: spell, level, properties: ["vocal", "somatic", "material"], spellbook: true,
@@ -275,7 +310,7 @@ export const recovery = (period, type = "recoverAll", formula = "") => ({ period
  */
 export function feat(slug, {
   name, img, description, requirements = "", subtype = "", type = "class", identifier = slug,
-  usesMax = "", recover = [], activities = [], effects = [], level = null, prereqItems = [],
+  usesMax = "", usesSpent = 0, recover = [], activities = [], effects = [], level = null, prereqItems = [],
   flags = {}, properties = []
 }) {
   return {
@@ -290,7 +325,7 @@ export function feat(slug, {
       identifier,
       requirements,
       type: { value: type, subtype },
-      uses: { max: usesMax, spent: 0, recovery: recover },
+      uses: { max: usesMax, spent: usesSpent, recovery: recover },
       activities: Object.fromEntries(activities.map((a, i) => [a._id, { ...a, sort: (i + 1) * 100000 }])),
       prerequisites: { level, items: prereqItems, repeatable: false },
       properties,

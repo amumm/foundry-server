@@ -1,0 +1,607 @@
+/**
+ * Blood curses: choosing and checking a target, putting the curse on it, and asking about the curses that are reactions.
+ */
+import {
+  MODES, MODULE_ID, afterUse, asGM, asPlayerOf, ask, autoUse, beforeUse, bhFlag, choose, confirm, cureEffects, damageRolled,
+  dealDamage, deleteEffects, distanceBetween, escape, feature, giveAdvantage, guarded, hemocraft, isBH, isBloodless, isEnemy, isHelpless,
+  list, midiConfig, named, nameOf, note, ownActivity, ownEffects, reactionTimeout, remote, report, say, sayLine, sceneTokens, sees,
+  setTargets, setting, struck, targets, tokenFor, updateEffect, useActivity
+} from "./core.js";
+import { applyEffect, hasEffect, hunterOf, onTurnStart } from "./effects.js";
+import { rollHemocraftDie } from "./dice.js";
+
+const RANGE = 30;
+const curseItem = (hunter, slug) => feature(hunter, `curse-${slug}`);
+const maledictLeft = hunter => feature(hunter, "blood-maledict")?.system.uses?.value ?? 0;
+const actorOf = token => token?.actor;
+const signed = n => (n >= 0 ? `+${n}` : `${n}`);
+
+/** The effects each curse puts on its target. Binding, Howl and Backlash are saves, so Midi-QOL applies theirs. */
+const EFFECTS = {
+  anxious: { normal: ["curse-anxious"], amplified: ["curse-anxious", "curse-anxious-amplified"] },
+  "bloated-agony": { normal: ["curse-bloated-agony"], amplified: ["curse-bloated-agony-amplified"] },
+  corrosion: { normal: ["curse-corrosion"], amplified: ["curse-corrosion-amplified"] },
+  marked: { normal: ["curse-marked"], amplified: ["curse-marked", "curse-marked-amplified"] },
+  "muddled-mind": { normal: ["curse-muddled-mind"], amplified: ["curse-muddled-mind-amplified"] },
+  "soul-eater": { normal: ["curse-soul-eater"], amplified: ["curse-soul-eater"] }
+};
+
+const cursed = [];
+/** Run after a blood hunter's curse lands: fn(hunter, targetToken, {slug, amplified}). */
+export const onCursed = fn => cursed.push(fn);
+
+/* -------------------------------------------- */
+/*  Reactions                                   */
+/* -------------------------------------------- */
+
+const inFight = () => (game.combat?.started ? game.combat.id : null);
+
+/** Midi-QOL tracks reactions only when it is told to enforce them, so blood curses keep their own count as well. */
+export function canReact(hunter) {
+  if ( isHelpless(hunter) ) return false;
+  if ( inFight() && (bhFlag(hunter, "reactionUsed") === inFight()) ) return false;
+  return (midiConfig().enforceReactions === "none") || !globalThis.MidiQOL?.hasUsedReaction?.(hunter);
+}
+
+export async function markReaction(hunter) {
+  if ( inFight() ) await hunter.setFlag(MODULE_ID, "reactionUsed", inFight());
+}
+
+onTurnStart(async actor => {
+  if ( isBH(actor) && bhFlag(actor, "reactionUsed") ) await actor.unsetFlag(MODULE_ID, "reactionUsed");
+});
+
+// Curses and other reactions used from the sheet, or offered by Midi-QOL, count too
+afterUse(async workflow => {
+  if ( isBH(workflow.actor) && (workflow.activity?.activation?.type === "reaction") && !autoUse(workflow)?.prompted ) {
+    await markReaction(workflow.actor);
+  }
+});
+
+/** Blood hunters who could use one of these curses on a creature right now. */
+function huntersNear(token, slugs, { range = RANGE, sight = true } = {}) {
+  if ( setting("reactionPrompts", "useful") === "off" ) return [];
+  return sceneTokens().filter(t => (t !== token) && isBH(t.actor) && slugs.some(s => curseItem(t.actor, s))
+    && (maledictLeft(t.actor) > 0) && canReact(t.actor) && (distanceBetween(t, token) <= range) && (!sight || sees(t, token)));
+}
+
+/** Whether a curse works on a creature without being amplified. */
+const affects = (hunter, target) => !isBloodless(target) || !!bhFlag(hunter, "curseSpecialist");
+
+/** Ask a blood hunter's player whether to use a reaction curse, and use it there if so. */
+remote("offerCurses", async (hunterUuid, tokenUuid, { content, options, auto = {} }) => {
+  const hunter = fromUuidSync(hunterUuid);
+  const token = fromUuidSync(tokenUuid)?.object;
+  if ( !token ) return null;
+  const { die } = hemocraft(hunter);
+  const answer = await ask({
+    title: "Blood Curse",
+    content: `${content}<p class="hint">Blood Maledict: ${maledictLeft(hunter)} left. Amplifying costs ${die} hit points.</p>`,
+    timeout: reactionTimeout(),
+    buttons: [
+      ...options.map((o, i) => ({ action: `pick${i}`, label: o.label })),
+      { action: "no", label: "Not now" }
+    ]
+  });
+  if ( !answer?.startsWith("pick") ) return null;
+  const { slug, amplified } = options[Number(answer.slice(4))];
+  const item = curseItem(hunter, slug);
+  const activity = ownActivity(item, amplified ? "Amplified" : "Invoke");
+  const workflow = await useActivity(activity, { targets: (slug === "soul-eater") ? [] : [token], auto: { ...auto, prompted: true } });
+  if ( !workflow ) return null;
+  await markReaction(hunter);
+  return { slug, amplified, die: autoUse(workflow)?.die ?? null };
+});
+
+const offerCurses = (hunter, token, data) => asPlayerOf(hunter, "offerCurses", hunter.uuid, token.document.uuid, data);
+
+// These are asked about by this module, at the moment they matter
+Hooks.on("midi-qol.ReactionFilter", (reactions, options, trigger, uuids) => {
+  for ( let i = reactions.length - 1; i >= 0; i-- ) {
+    if ( !bhFlag(reactions[i], "curse") && !bhFlag(reactions[i], "ownPrompt") ) continue;
+    const at = uuids?.indexOf(reactions[i].uuid) ?? -1;
+    if ( at >= 0 ) uuids.splice(at, 1);
+    reactions.splice(i, 1);
+  }
+});
+
+/* -------------------------------------------- */
+/*  Before a curse is spent                     */
+/* -------------------------------------------- */
+
+/** Use these tokens as the targets of the use that is starting. */
+function aim(config, tokens) {
+  config.midiOptions ??= {};
+  config.midiOptions.targetsToUse = new Set(tokens);
+  setTargets(tokens);
+}
+
+/** The one creature being cursed: the current target, or a pick from the creatures in range. */
+async function pickTarget(activity, token, config) {
+  const aimed = [...(config.midiOptions?.targetsToUse?.size ? config.midiOptions.targetsToUse : targets())];
+  if ( aimed.length === 1 ) return aimed[0];
+  const nearby = aimed.length ? aimed : sceneTokens()
+    .filter(t => (t !== token) && !t.document.hidden && (distanceBetween(token, t) <= RANGE) && sees(token, t))
+    .sort((a, b) => isEnemy(token, b) - isEnemy(token, a) || distanceBetween(token, a) - distanceBetween(token, b));
+  if ( !nearby.length ) {
+    ui.notifications.warn(`Target the creature first. There is nobody you can see within ${RANGE} feet.`);
+    return null;
+  }
+  const id = await choose(activity.item.name, "<p>Who do you curse?</p>", nearby.map(t => ({
+    value: t.id, label: escape(nameOf(t)), hint: token ? `${Math.round(distanceBetween(token, t))} ft` : ""
+  })), { always: true });
+  return nearby.find(t => t.id === id) ?? null;
+}
+
+const afflictions = actor => actor.effects.filter(e => !e.disabled
+  && (["charmed", "frightened"].some(s => e.statuses.has(s)) || /possess|dominat|charm|fright/i.test(e.name)));
+const isConcentrating = actor => actor.statuses.has("concentrating") || !!actor.concentration?.effects?.size;
+
+/** What stops each curse from doing anything to this target. */
+const OBSTACLES = {
+  binding: (target, amplified) => (!amplified && (["huge", "grg"].includes(target.system.traits?.size))
+    ? "is too big. Only the amplified curse works on creatures larger than Large." : null),
+  "muddled-mind": target => (isConcentrating(target) ? null : "isn't concentrating on anything."),
+  exorcist: target => (afflictions(target).length ? null : "isn't charmed, frightened or possessed by anything the game knows about."),
+  eyeless: target => (target.system.traits?.ci?.value.has("blinded") ? "can't be blinded, so this curse does nothing to it." : null),
+  corrosion: target => (target.system.traits?.ci?.value.has("poisoned") ? "is immune to being poisoned." : null)
+};
+
+beforeUse(async (activity, { token, config, workflow }) => {
+  const slug = bhFlag(activity, "curse");
+  const hunter = activity.actor;
+  if ( !slug || !isBH(hunter) || autoUse(config) ) return;
+  const amplified = bhFlag(activity, "amplified");
+  if ( maledictLeft(hunter) <= 0 ) {
+    ui.notifications.warn("You have no uses of Blood Maledict left. They come back when you finish a short or long rest.");
+    return false;
+  }
+  if ( slug === "soul-eater" ) return;
+  token ??= tokenFor(hunter);
+  if ( slug === "howl" ) return aimHowl(hunter, token, config, amplified);
+
+  const target = await pickTarget(activity, token, config);
+  if ( !target ) return false;
+  aim(config, [target]);
+
+  const name = escape(nameOf(target));
+  const problems = [];
+  const distance = Math.round(distanceBetween(token, target));
+  if ( token && (distance > RANGE) ) problems.push(`${name} is ${distance} feet away and curses reach ${RANGE} feet.`);
+  const obstacle = OBSTACLES[slug]?.(target.actor, amplified);
+  if ( obstacle ) problems.push(`${name} ${obstacle}`);
+  const bloodless = !amplified && !affects(hunter, target.actor);
+  if ( bloodless ) problems.push(`${name} has no blood, so only an amplified curse works on it.`);
+
+  if ( problems.length ) {
+    const canAmplify = !amplified && (bloodless || (slug === "binding"));
+    const answer = await ask({
+      title: activity.item.name,
+      content: list(problems),
+      buttons: [
+        ...(canAmplify ? [{ action: "amplify", label: `Amplify it (${hemocraft(hunter).die} hit points)` }] : []),
+        { action: "no", label: "Cancel" },
+        { action: "yes", label: "Curse it anyway" }
+      ]
+    });
+    if ( answer === "amplify" ) {
+      const other = ownActivity(hunter.items.get(activity.item.id), "Amplified");
+      useActivity(other, { targets: [target], auto: { checked: true } }).catch(err => report("Amplifying a curse failed", err));
+      return false;
+    }
+    if ( answer !== "yes" ) return false;
+  }
+
+  if ( slug === "exposure" ) {
+    const types = await pickDamageTypes(amplified);
+    if ( !types?.length ) return false;
+    note(workflow, { types });
+  }
+});
+
+/** Howl at every enemy in range who can hear it, unless the player already chose targets. */
+async function aimHowl(hunter, token, config, amplified) {
+  const reach = amplified ? 60 : RANGE;
+  const inReach = t => (t !== token) && (distanceBetween(token, t) <= reach) && !hasEffect(t.actor, "curse-howl-immune", hunter)
+    && !t.actor.statuses.has("deafened") && (t.actor.system.attributes?.hp?.value > 0)
+    && (amplified || affects(hunter, t.actor));
+  const chosen = targets().filter(t => t !== token);
+  const heard = (chosen.length ? chosen : sceneTokens().filter(t => isEnemy(token, t) && !t.document.hidden)).filter(inReach);
+  if ( !heard.length ) {
+    ui.notifications.warn(`No ${chosen.length ? "targeted creature" : "enemy"} within ${reach} feet can be affected by the howl.`);
+    return false;
+  }
+  aim(config, heard);
+}
+
+async function pickDamageTypes(amplified) {
+  const rows = Object.entries(CONFIG.DND5E.damageTypes).filter(([, t]) => !t.isPseudo)
+    .map(([key, { label }]) => `<label class="checkbox"><input type="checkbox" name="${key}"> ${label}</label>`).join("");
+  const picked = await foundry.applications.api.DialogV2.input({
+    window: { title: "Blood Curse of Exposure", icon: "fa-solid fa-droplet" },
+    classes: ["blood-hunter-ask"],
+    position: { width: 420 },
+    content: `<p>Which damage types did the attack or spell deal? The target's ${amplified ? "immunity" : "resistance"} to
+      them is taken away.</p><div class="blood-hunter-grid">${rows}</div>`,
+    ok: { label: "Expose" },
+    rejectClose: false
+  });
+  return picked ? Object.keys(picked).filter(key => picked[key]) : null;
+}
+
+/* -------------------------------------------- */
+/*  When a curse lands                          */
+/* -------------------------------------------- */
+
+afterUse(async workflow => {
+  const activity = workflow.activity;
+  const slug = bhFlag(activity, "curse");
+  const hunter = workflow.actor;
+  if ( !slug || !isBH(hunter) ) return;
+  const amplified = bhFlag(activity, "amplified");
+  const item = hunter.items.get(workflow.item.id);
+  const auto = autoUse(workflow) ?? {};
+  const hit = [...(workflow.targets ?? [])].filter(actorOf);
+
+  for ( const key of EFFECTS[slug]?.[amplified ? "amplified" : "normal"] ?? [] ) {
+    for ( const token of hit ) await applyEffect(hunter, item, key, token.actor);
+  }
+  await SPECIAL[slug]?.({ hunter, item, amplified, workflow, auto, token: hit[0], tokens: hit });
+  if ( slug === "soul-eater" ) return;
+  for ( const token of hit ) {
+    if ( token.actor === hunter ) continue;
+    for ( const fn of cursed ) await fn(hunter, token, { slug, amplified });
+  }
+});
+
+/** Put save effects on creatures that failed, when the table has Midi-QOL checking saves but not applying effects. */
+async function ensureEffects(hunter, item, key, tokens) {
+  for ( const token of tokens ) {
+    if ( !hasEffect(token.actor, key, hunter) ) await applyEffect(hunter, item, key, token.actor);
+  }
+}
+
+const checksSaves = () => midiConfig().autoCheckSaves !== "none";
+
+const SPECIAL = {
+  async binding({ hunter, item, workflow }) {
+    if ( checksSaves() ) await ensureEffects(hunter, item, "curse-binding", workflow.failedSaves ?? []);
+  },
+
+  async howl({ hunter, item, workflow }) {
+    if ( !checksSaves() ) return;
+    const { dc } = hemocraft(hunter);
+    await ensureEffects(hunter, item, "curse-howl", workflow.failedSaves ?? []);
+    for ( const { target, rollTotal } of workflow.saveDisplayData ?? [] ) {
+      const total = Number(rollTotal);
+      if ( !target?.actor || !Number.isFinite(total) ) continue;
+      if ( workflow.saves?.has(target) ) await applyEffect(hunter, item, "curse-howl-immune", target.actor);
+      else if ( (dc - total) >= 5 ) await applyEffect(hunter, item, "curse-howl-stunned", target.actor);
+    }
+  },
+
+  async exorcist({ hunter, item, amplified, token }) {
+    if ( !token ) return;
+    const removed = afflictions(token.actor);
+    const sources = removed.map(sourceOf).filter(Boolean);
+    const names = named(removed);
+    await cureEffects(removed);
+    await sayLine(hunter, item.name, names.length
+      ? `${escape(nameOf(token))} is freed from ${names.join(", ")}.`
+      : `${escape(nameOf(token))} is no longer charmed, frightened or possessed.`);
+    if ( amplified ) await backlash(hunter, item, token, sources);
+  },
+
+  async exposure({ hunter, item, amplified, auto, token }) {
+    if ( token && auto.types?.length ) await expose(hunter, item, token, auto.types, amplified);
+  },
+
+  async eyeless({ hunter, item, amplified, workflow, auto, token }) {
+    const name = token ? escape(nameOf(token)) : "the creature";
+    const die = await rollHemocraftDie(hunter, item.name, { flavor: n => `Subtract ${n} from ${name}'s attack roll.` });
+    note(workflow, { die });
+    if ( amplified && token ) await applyEffect(hunter, item, "curse-eyeless", token.actor);
+  },
+
+  async "fallen-puppet"({ hunter, amplified, token }) {
+    // Not awaited: choosing a victim can take longer than the curse itself
+    if ( token ) puppet(hunter, token, amplified).catch(err => report("Fallen Puppet failed", err));
+  },
+
+  async "soul-eater"({ hunter, item, amplified }) {
+    if ( !amplified ) return;
+    const pact = hunter.system.spells?.pact;
+    if ( !pact?.max || (pact.value >= pact.max) ) return;
+    await hunter.update({ "system.spells.pact.value": pact.value + 1 });
+    await sayLine(hunter, item.name, `${escape(hunter.name)} regains a pact magic spell slot.`);
+  }
+};
+
+/* -------------------------------------------- */
+/*  Exorcist: Backlash                          */
+/* -------------------------------------------- */
+
+/** The creature an effect came from. */
+function sourceOf(effect) {
+  let doc = fromUuidSync(bhFlag(effect, "source") ?? effect.origin ?? "", { strict: false });
+  while ( doc && !(doc instanceof Actor) ) doc = doc.actor ?? doc.parent;
+  return doc ?? null;
+}
+
+async function backlash(hunter, item, freed, sources) {
+  const found = [...new Set(sources)].map(tokenFor).filter(t => t && (t !== freed));
+  const options = found.length ? found : sceneTokens().filter(t => (t !== freed) && (t.actor !== hunter) && !t.document.hidden);
+  const id = await choose("Exorcist: Backlash", `<p>Who had charmed, frightened or possessed ${escape(nameOf(freed))}?</p>`,
+    [...options.map(t => ({ value: t.id, label: escape(nameOf(t)) })), ...(found.length ? [] : [{ value: "", label: "Nobody here" }])]);
+  const culprit = options.find(t => t.id === id);
+  if ( !culprit ) return;
+  const activity = ownActivity(item, "Backlash");
+  const workflow = await useActivity(activity, { targets: [culprit] });
+  if ( workflow && checksSaves() ) await ensureEffects(hunter, item, "curse-exorcist-backlash", workflow.failedSaves ?? []);
+}
+
+/* -------------------------------------------- */
+/*  Exposure                                    */
+/* -------------------------------------------- */
+
+/** Take resistance away, or turn immunity into resistance. High priority, so it comes after what gave them. */
+async function expose(hunter, item, token, types, amplified) {
+  const name = escape(nameOf(token));
+  if ( amplified ) types = types.filter(t => token.actor.system.traits?.di?.value.has(t));
+  if ( !types.length ) return sayLine(hunter, item.name, `${name} isn't immune to any of that damage, so nothing changes.`);
+  const labels = types.map(t => CONFIG.DND5E.damageTypes[t]?.label ?? t).join(", ");
+  const changes = types.flatMap(t => (amplified
+    ? [["system.traits.di.value", MODES.ADD, `-${t}`, 90], ["system.traits.dr.value", MODES.ADD, t, 90]]
+    : [["system.traits.dr.value", MODES.ADD, `-${t}`, 100]]));
+  await applyEffect(hunter, item, amplified ? "curse-exposure-amplified" : "curse-exposure", token.actor, {
+    changes, flags: { types }, name: amplified ? `Exposure (${labels} immunity)` : `Exposure (${labels})`
+  });
+  await sayLine(hunter, item.name, amplified
+    ? `${name}'s immunity to ${labels} damage becomes resistance.`
+    : `${name} loses resistance to ${labels} damage.`);
+}
+
+const PHYSICAL = ["bludgeoning", "piercing", "slashing"];
+
+/** Damage types in a workflow that a creature's resistance or immunity will reduce. */
+function shrugsOff(actor, rolls, trait) {
+  const { value, bypasses } = actor.system.traits?.[trait] ?? {};
+  const types = new Set();
+  for ( const roll of rolls ) {
+    const type = roll.options?.type;
+    if ( !value?.has(type) || !(roll.total > 0) ) continue;
+    const properties = new Set(roll.options.properties ?? []);
+    if ( PHYSICAL.includes(type) && [...(bypasses ?? [])].some(p => properties.has(p)) ) continue;
+    types.add(type);
+  }
+  return [...types];
+}
+
+const until = async (test, ms = 3000) => {
+  const end = Date.now() + ms;
+  while ( !test() && (Date.now() < end) ) await new Promise(resolve => setTimeout(resolve, 25));
+  return test();
+};
+
+Hooks.on("midi-qol.preAllRollsComplete", guarded("Curse of Exposure", async workflow => {
+  const { activity, item } = workflow;
+  if ( !damageRolled(workflow) || !(activity?.attack || (item?.type === "spell")) ) return;
+  const rolls = [...(workflow.damageRolls ?? []), ...(workflow.bonusDamageRolls ?? [])];
+  const hit = activity.attack ? struck(workflow) : [...(workflow.targets ?? [])]
+    .filter(t => !(workflow.saves?.has(t) && (activity.damage?.onSave === "none")));
+  for ( const token of hit ) {
+    if ( !token.actor ) continue;
+    for ( const near of huntersNear(token, ["exposure"]) ) {
+      const hunter = near.actor;
+      if ( !isEnemy(near, token) ) continue;
+      const resisted = affects(hunter, token.actor) ? shrugsOff(token.actor, rolls, "dr") : [];
+      const immune = shrugsOff(token.actor, rolls, "di");
+      const label = types => types.map(t => CONFIG.DND5E.damageTypes[t]?.label ?? t).join(", ");
+      const options = [];
+      if ( resisted.length ) options.push({ slug: "exposure", amplified: false, label: "Expose it" });
+      if ( immune.length ) options.push({ slug: "exposure", amplified: true, label: "Expose it (Amplified)" });
+      if ( !options.length ) continue;
+      const lines = [];
+      if ( resisted.length ) lines.push(`resists ${label(resisted)} damage`);
+      if ( immune.length ) lines.push(`is immune to ${label(immune)} damage`);
+      const used = await offerCurses(hunter, token, {
+        content: `<p><strong>${escape(nameOf(token))}</strong> is about to take damage from ${escape(item?.name ?? "an attack")}, but
+          it ${lines.join(" and ")}. Use your reaction for the Blood Curse of Exposure?</p>`,
+        options,
+        auto: { types: [...new Set(rolls.map(r => r.options?.type).filter(Boolean))] }
+      });
+      if ( !used ) continue;
+      await until(() => hasEffect(token.actor, used.amplified ? "curse-exposure-amplified" : "curse-exposure", hunter));
+      break;
+    }
+  }
+}));
+
+/* -------------------------------------------- */
+/*  Eyeless                                     */
+/* -------------------------------------------- */
+
+Hooks.on("midi-qol.preCheckHits", guarded("Curse of the Eyeless", async workflow => {
+  const token = workflow.token ?? tokenFor(workflow.actor);
+  if ( !token?.actor || !workflow.attackRoll || token.actor.system.traits?.ci?.value.has("blinded") ) return;
+  const always = setting("reactionPrompts", "useful") === "always";
+  const natural = workflow.attackRoll.dice.find(d => d.faces === 20)?.total;
+  if ( !always && (natural === 20) ) return;
+  const hits = penalty => [...workflow.targets].filter(t => (workflow.attackRoll.total - penalty)
+    >= (t.actor?.system.attributes?.ac?.value ?? Infinity));
+
+  for ( const near of huntersNear(token, ["eyeless"]) ) {
+    const hunter = near.actor;
+    if ( !isEnemy(near, token) || hasEffect(token.actor, "curse-eyeless") ) continue;
+    const { die, faces } = hemocraft(hunter);
+    if ( !always && (hits(faces).length >= hits(0).length) ) continue;
+    const options = [];
+    if ( affects(hunter, token.actor) ) options.push({ slug: "eyeless", amplified: false, label: `Subtract ${die}` });
+    options.push({ slug: "eyeless", amplified: true, label: `Subtract ${die} from all its attacks this turn (Amplified)` });
+    const victims = [...workflow.targets].map(t => escape(nameOf(t))).join(", ") || "someone";
+    const used = await offerCurses(hunter, token, {
+      content: `<p><strong>${escape(nameOf(token))}</strong> attacks ${victims} with ${escape(workflow.item?.name ?? "an attack")}. Use
+        your reaction for the Blood Curse of the Eyeless?</p>`,
+      options
+    });
+    if ( !used?.die ) continue;
+    const penalty = await new Roll(`-${used.die}[Eyeless]`).evaluate();
+    await workflow.setAttackRoll(MidiQOL.addRollTo(workflow.attackRoll, penalty));
+  }
+}));
+
+/* -------------------------------------------- */
+/*  Fallen Puppet and Soul Eater                */
+/* -------------------------------------------- */
+
+Hooks.on("updateActor", guarded("A creature dropping to 0", async (actor, changes, options) => {
+  if ( !game.user.isActiveGM || (foundry.utils.getProperty(changes, "system.attributes.hp.value") !== 0) ) return;
+  if ( options.dnd5e?.hp && !(options.dnd5e.hp.value > 0) ) return;
+  const token = tokenFor(actor);
+  if ( !token ) return;
+  const type = actor.system.details?.type?.value;
+
+  for ( const near of huntersNear(token, ["fallen-puppet", "soul-eater"]) ) {
+    const hunter = near.actor;
+    const works = affects(hunter, actor);
+    const options = [];
+    if ( curseItem(hunter, "fallen-puppet") && attacksOf(actor).length ) {
+      if ( works ) options.push({ slug: "fallen-puppet", amplified: false, label: "Fallen Puppet: make it attack" });
+      options.push({
+        slug: "fallen-puppet", amplified: true,
+        label: `Fallen Puppet (Amplified): move it, ${signed(Math.max(1, hemocraft(hunter).mod))} to hit`
+      });
+    }
+    const soulEater = curseItem(hunter, "soul-eater");
+    if ( soulEater && !["construct", "undead"].includes(type) ) {
+      if ( works ) options.push({ slug: "soul-eater", amplified: false, label: "Soul Eater: advantage and resistance" });
+      if ( (ownActivity(soulEater, "Amplified")?.uses.value ?? 1) > 0 ) {
+        options.push({ slug: "soul-eater", amplified: true, label: "Soul Eater (Amplified): also regain a spell slot" });
+      }
+    }
+    if ( !options.length ) continue;
+    const used = await offerCurses(hunter, token, {
+      content: `<p><strong>${escape(nameOf(token))}</strong> drops to 0 hit points. Use your reaction?</p>`, options
+    });
+    if ( used?.slug === "fallen-puppet" ) break;
+  }
+}));
+
+/** Weapon attacks a creature could make. */
+const attacksOf = actor => actor.items.filter(i => (i.type === "weapon") && i.system.activities?.getByType("attack").length)
+  .flatMap(i => i.system.activities.getByType("attack").filter(a => ["mwak", "rwak"].includes(a.actionType)));
+
+function reachOf(activity) {
+  const range = activity.range ?? {};
+  const reach = Math.max(Number(range.reach) || 0, Number(range.value) || 0, Number(range.long) || 0);
+  return Math.max(5, reach);
+}
+
+async function puppet(hunter, token, amplified) {
+  const attacks = attacksOf(token.actor);
+  const name = escape(nameOf(token));
+  if ( !attacks.length ) return sayLine(hunter, "Fallen Puppet", `${name} has no weapon attack to make.`);
+  const uuid = await choose("Fallen Puppet", `<p>What does ${name} attack with?</p>`, attacks.map(a => ({
+    value: a.uuid, label: escape(a.item.name), hint: `${reachOf(a)} ft`
+  })));
+  if ( !uuid ) return;
+  const attack = attacks.find(a => a.uuid === uuid);
+  const speed = token.actor.system.attributes?.movement?.walk ?? 30;
+  const move = amplified ? Math.floor(speed / 2) : 0;
+  const reach = reachOf(attack);
+  const victims = sceneTokens().filter(t => (t !== token) && !t.document.hidden && (distanceBetween(token, t) <= (reach + move))
+    && (t.actor.system.attributes?.hp?.value > 0))
+    .sort((a, b) => isEnemy(tokenFor(hunter), b) - isEnemy(tokenFor(hunter), a) || distanceBetween(token, a) - distanceBetween(token, b));
+  if ( !victims.length ) return sayLine(hunter, "Fallen Puppet", `${name} has nobody in reach to attack.`);
+  const id = await choose("Fallen Puppet", `<p>Who does ${name} attack?</p>`, victims.map(t => ({
+    value: t.id, label: escape(nameOf(t)), hint: `${Math.round(distanceBetween(token, t))} ft`
+  })), { always: true });
+  const victim = victims.find(t => t.id === id);
+  if ( victim ) await asGM("puppetAttack", hunter.uuid, uuid, token.document.uuid, victim.document.uuid, { amplified, move, reach });
+}
+
+remote("puppetAttack", async (hunterUuid, activityUuid, tokenUuid, victimUuid, { amplified, move, reach }) => {
+  const hunter = fromUuidSync(hunterUuid);
+  const activity = await fromUuid(activityUuid);
+  const token = fromUuidSync(tokenUuid)?.object;
+  const victim = fromUuidSync(victimUuid)?.object;
+  if ( !activity || !token || !victim ) return;
+  const name = escape(nameOf(token));
+  await sayLine(hunter, "Blood Curse of the Fallen Puppet", `${name} rises for one last attack against ${escape(nameOf(victim))}${
+    amplified ? `, after moving up to ${move} feet` : ""}.`);
+  if ( amplified && (distanceBetween(token, victim) > reach) && !(await confirm("Fallen Puppet",
+    `<p>Move ${name} up to ${move} feet so it can reach ${escape(nameOf(victim))}, then roll its attack.</p>`,
+    { yes: "Attack", no: "Skip it" })) ) return;
+
+  const bonus = amplified ? Math.max(1, hemocraft(hunter).mod) : 0;
+  const [boost] = bonus ? await token.actor.createEmbeddedDocuments("ActiveEffect", [{
+    name: "Fallen Puppet", img: "icons/magic/death/skull-humanoid-worn-teal.webp", origin: hunter.uuid,
+    changes: ["mwak", "rwak"].map(t => ({ key: `system.bonuses.${t}.attack`, mode: MODES.ADD, value: `+${bonus}` })),
+    flags: { [MODULE_ID]: { puppet: true } }
+  }]) : [];
+  try {
+    await MidiQOL.completeActivityUse(await fromUuid(activityUuid), {
+      midiOptions: {
+        targetUuids: [victimUuid], ignoreUserTargets: true,
+        workflowOptions: { targetConfirmation: "none", allowIncapacitated: true, bloodHunterPuppet: true }
+      }
+    }, { configure: false });
+  } finally {
+    if ( boost ) await deleteEffects([boost]);
+  }
+});
+
+/* -------------------------------------------- */
+/*  Bloated Agony                               */
+/* -------------------------------------------- */
+
+afterUse(async workflow => {
+  const creature = workflow.actor;
+  if ( !workflow.activity?.attack || !workflow.attackRoll || !game.combat?.started || (game.combat.combatant?.actor !== creature) ) return;
+  const turn = `${game.combat.id}.${game.combat.round}.${game.combat.turn}`;
+  for ( const effect of ownEffects(creature, k => k.startsWith("curse-bloated-agony")) ) {
+    const before = bhFlag(effect, "attacks");
+    const count = (before?.turn === turn ? before.count : 0) + 1;
+    await updateEffect(effect, { [`flags.${MODULE_ID}.attacks`]: { turn, count } });
+    const hunter = hunterOf(effect);
+    const token = workflow.token ?? tokenFor(creature);
+    if ( (count === 2) && hunter && token ) await dealDamage(hunter, token, "1d8", "necrotic", "Blood Curse of Bloated Agony");
+  }
+});
+
+/* -------------------------------------------- */
+/*  Marked and Anxious: advantage               */
+/* -------------------------------------------- */
+
+Hooks.on("midi-qol.preAttackRollConfig", workflow => {
+  if ( !isBH(workflow?.actor) || !workflow.targets?.size ) return;
+  const [target] = workflow.targets;
+  if ( ownEffects(target?.actor, "curse-marked-amplified", workflow.actor).length ) {
+    workflow.attackRollModifierTracker?.advantage.add("Blood Curse of the Marked");
+  }
+});
+
+afterUse(async workflow => {
+  if ( !isBH(workflow.actor) || !workflow.activity?.attack || !workflow.attackRoll ) return;
+  for ( const token of workflow.targets ?? [] ) {
+    const spent = ownEffects(token.actor, "curse-marked-amplified", workflow.actor);
+    if ( spent.length ) await deleteEffects(spent);
+  }
+});
+
+Hooks.on("dnd5e.preRollSkill", config => {
+  if ( config.skill !== "itm" ) return;
+  let against = targets();
+  if ( !against.length && isBH(config.subject) ) {
+    const mine = sceneTokens().filter(t => hasEffect(t.actor, "curse-anxious", config.subject));
+    if ( mine.length === 1 ) against = mine;
+  }
+  if ( against.some(t => hasEffect(t.actor, "curse-anxious")) ) giveAdvantage(config);
+});
+
+// Midi-QOL doesn't clear effects after concentration saves, so do it here
+Hooks.on("dnd5e.rollConcentrationV2", guarded("Muddled Mind", async (rolls, { subject }) => {
+  const spent = ownEffects(subject, "curse-muddled-mind");
+  if ( spent.length ) await deleteEffects(spent);
+}));
+

@@ -1,9 +1,9 @@
 import {
-  DURATION, HEMO_DIE, HEMO_MOD, MODES, activity, damageActivity, damagePart, effect, feat, flagChange, html,
-  link, range, recovery, saveActivity, targetCreature, uses, utilityActivity
+  HEMO_MOD, MODES, damageActivity, damagePart, effect, feat, html, link, range, recovery, saveActivity, targetCreature,
+  targetNone, uses, utilityActivity
 } from "../lib/helpers.mjs";
 
-const { ADD, CUSTOM, OVERRIDE } = MODES;
+const { ADD, CUSTOM } = MODES;
 
 export const BRAND_DAMAGE = `${HEMO_MOD} * @scale.blood-hunter.brand-mult`;
 
@@ -11,16 +11,22 @@ export function brandedEffect(seed) {
   return effect(seed, {
     name: "Branded",
     img: "icons/magic/symbols/runes-star-pentagon-orange.webp",
+    key: "branded",
     description: html(`
       This creature bears a blood hunter's Brand of Castigation. Each time it deals damage to the blood hunter or a
       creature the blood hunter can see within 5 feet of them, it takes psychic damage equal to the blood hunter's
       Hemocraft modifier (minimum 1), doubled from 13th level.
     `),
-    changes: [["flags.blood-hunter.brandedBy", OVERRIDE, "@actorUuid"]],
     stackable: "none",
-    flags: { "blood-hunter": { type: "brand" } }
+    own: { type: "brand" }
   });
 }
+
+/** An activity the module rolls for the player, such as an ability check with advantage. */
+const rollActivity = (seed, name, roll, activationCondition = "") => utilityActivity(seed, {
+  name, activation: "special", activationCondition, target: targetNone(),
+  extra: { flags: { "blood-hunter": { roll } } }
+});
 
 export default function featureDocs() {
   const docs = [];
@@ -44,25 +50,20 @@ export default function featureDocs() {
       <p><strong>Hemocraft save DC</strong> = 8 + your proficiency bonus + your Hemocraft modifier (your choice between
       Intelligence or Wisdom)</p>
 
-      <p><em>Automation:</em> <code>@hemocraft.dc</code>, <code>@hemocraft.mod</code> and <code>@hemocraft.die</code>
-      are available in formulas. Enable the <strong>Tracking &amp; Lore</strong> effect on this item while tracking or
-      recalling lore about fey, fiends, or undead. The always-on effect wires up the Blood Hunter damage bonuses
-      (requires Midi-QOL's "Damage Bonus Macro" setting).</p>
+      <p><em>Automation:</em> use <strong>Track Prey</strong> or <strong>Recall Lore</strong> to roll the check with
+      advantage. <code>@hemocraft.dc</code>, <code>@hemocraft.mod</code> and <code>@hemocraft.die</code> are available in
+      formulas.</p>
     `),
+    activities: [
+      rollActivity("hunters-bane:track", "Track Prey", "track", "Tracking fey, fiends or undead"),
+      rollActivity("hunters-bane:lore", "Recall Lore", "lore", "Recalling information about fey, fiends or undead")
+    ],
     effects: [
       effect("hunters-bane:automation", {
         name: "Hunter's Bane (Automation)",
         img: "icons/skills/wounds/blood-drip-droplet-red.webp",
         transfer: true,
-        showIcon: false,
         changes: [["flags.dnd5e.DamageBonusMacro", CUSTOM, "function.BloodHunter.damageBonus"]]
-      }),
-      effect("hunters-bane:tracking", {
-        name: "Hunter's Bane: Tracking & Lore",
-        img: "icons/skills/targeting/crosshair-pointed-orange.webp",
-        transfer: true,
-        disabled: true,
-        changes: [flagChange("advantage.skill.sur"), flagChange("advantage.check.int")]
       })
     ]
   }));
@@ -89,8 +90,9 @@ export default function featureDocs() {
       Maledict twice between rests starting at 6th level, three times starting at 13th level, and four times starting
       at 17th level.
 
-      <p><em>Automation:</em> each blood curse item spends a use of this feature. Use the curse's
-      <strong>Amplified</strong> activity to also pay the hemocraft die in hit points.</p>
+      <p><em>Automation:</em> target a creature, then use a blood curse from your sheet. Each curse spends a use of this
+      feature. Choose <strong>Amplified</strong> to amplify it; the hemocraft die is rolled in chat and taken from your hit
+      points. Curses that are reactions ask you when they can be used.</p>
     `)
   }));
 
@@ -128,16 +130,19 @@ export default function featureDocs() {
       You choose one rite from the crimson rites when you first gain this feature. You learn an additional crimson rite
       at 7th level, and again at 14th level.
 
-      <p><em>Automation:</em> use a rite item and drop the enchantment on a weapon. The rite ends automatically when you
-      finish a short or long rest, and applying a new rite replaces any rite already on that weapon.</p>
-    `)
+      <p><em>Automation:</em> use a rite from your sheet while you hold a weapon. The rite ends automatically when you
+      finish a short or long rest, and a new rite replaces any rite already on that weapon.</p>
+    `),
+    activities: [utilityActivity("crimson-rite:end", {
+      name: "End a Rite", activation: "special", target: targetNone(), activationCondition: "You have an active crimson rite"
+    })]
   }));
 
   /* ---------- 3rd level ---------- */
 
   docs.push(feat("blood-hunter-order", {
     name: "Blood Hunter Order",
-    img: "icons/sundries/flags/banner-symbol-sun-gold.webp",
+    img: "icons/sundries/flags/banner-symbol-sun-gold-red.webp",
     requirements: "Blood Hunter 3",
     description: html(`
       At 3rd level, you commit to an order of blood hunters whose philosophy will guide you throughout your life: the
@@ -179,23 +184,29 @@ export default function featureDocs() {
 
       Once you use this feature, you can't use it again until you finish a short or long rest.
 
-      <p><em>Automation:</em> after you damage a creature with a rite weapon you'll be prompted to brand it. Branding a
-      new creature removes your old brand. Retaliation damage is applied automatically when the branded creature
-      damages you or an ally within 5 feet of you; the <strong>Retaliation</strong> activity is a manual fallback.</p>
+      <p><em>Automation:</em> after you damage a creature with a rite weapon you're asked whether to brand it. Branding a
+      new creature removes your old brand. Retaliation damage is dealt when the branded creature damages you or a creature
+      you can see within 5 feet of you. Use <strong>Sense Brand</strong> to learn which way the creature is, and <strong>Dismiss Brand</strong>
+      to end it early.</p>
     `),
     activities: [
       utilityActivity("brand-of-castigation:brand", {
         name: "Brand",
-        activation: "none",
+        activation: "special",
         activationCondition: "You damage a creature with a weapon that has an active crimson rite.",
         consume: [uses("", "1")],
         target: targetCreature(),
-        rng: range("", "any"),
-        effects: [branded._id]
+        rng: range("", "any")
+      }),
+      utilityActivity("brand-of-castigation:sense", {
+        name: "Sense Brand", activation: "special", target: targetNone()
+      }),
+      utilityActivity("brand-of-castigation:dismiss", {
+        name: "Dismiss Brand", activation: "special", target: targetNone()
       }),
       damageActivity("brand-of-castigation:retaliation", {
         name: "Retaliation",
-        activation: "none",
+        activation: "special",
         activationCondition: "The branded creature damages you or a creature you can see within 5 feet of you.",
         target: targetCreature(),
         rng: range("", "any"),
@@ -218,15 +229,10 @@ export default function featureDocs() {
       check. At the DM's discretion, a suitably high roll might cause your character to experience brief visions of the
       past connected to the object or location.
 
-      <p><em>Automation:</em> enable the effect on this item before making the check.</p>
+      <p><em>Automation:</em> use <strong>Read Relic or Place</strong> to roll the History check with advantage.</p>
     `),
-    effects: [effect("grim-psychometry:adv", {
-      name: "Grim Psychometry",
-      img: "icons/magic/perception/eye-ringed-glow-angry-red.webp",
-      transfer: true,
-      disabled: true,
-      changes: [flagChange("advantage.skill.his")]
-    })]
+    activities: [rollActivity("grim-psychometry:read", "Read Relic or Place", "psychometry",
+      "Recalling the sinister or tragic history of an object you touch or your current location")]
   }));
 
   /* ---------- 10th level ---------- */
@@ -248,7 +254,6 @@ export default function featureDocs() {
       img: "icons/magic/control/silhouette-hold-change-blue.webp",
       description: "+5 ft walking speed; bonus to Strength, Dexterity and Constitution saving throws equal to your Hemocraft modifier (minimum +1).",
       transfer: true,
-      showIcon: false,
       changes: [
         ["system.attributes.movement.walk", ADD, "5"],
         ["system.abilities.str.bonuses.save", ADD, `+ ${HEMO_MOD}`],
@@ -271,12 +276,13 @@ export default function featureDocs() {
       teleport or to leave its current plane by any means, it takes 4d6 psychic damage and must make a Wisdom saving
       throw. On a failure, the attempt to teleport or leave the plane fails.
 
-      <p><em>Automation:</em> brand damage doubles automatically. Use the <strong>Tether</strong> activity when a
-      branded creature tries to teleport or leave the plane.</p>
+      <p><em>Automation:</em> brand damage doubles automatically. When a branded creature uses a spell or feature that
+      teleports it, the Tether damage and save are rolled first. Use <strong>Tether</strong> yourself for anything the
+      module can't recognise.</p>
     `),
     activities: [saveActivity("brand-of-tethering:tether", {
       name: "Tether",
-      activation: "none",
+      activation: "special",
       activationCondition: "A creature branded by you attempts to teleport or leave its current plane.",
       target: targetCreature(),
       rng: range("", "any"),
@@ -294,12 +300,13 @@ export default function featureDocs() {
     requirements: "Blood Hunter 14",
     description: html(`
       When you reach 14th level, you have advantage on saving throws against being charmed and frightened.
+
+      <p><em>Automation:</em> advantage is added to saves against effects that charm or frighten.</p>
     `),
     effects: [effect("hardened-soul:passive", {
       name: "Hardened Soul",
       img: "icons/magic/defensive/shield-barrier-glowing-triangle-red.webp",
       transfer: true,
-      showIcon: false,
       changes: [["flags.blood-hunter.hardenedSoul", ADD, "1"]]
     })]
   }));
@@ -318,12 +325,13 @@ export default function featureDocs() {
       Additionally, whenever you score a critical hit with a weapon for which you have an active crimson rite, you
       regain one expended use of your Blood Maledict feature.
 
-      <p><em>Automation:</em> the Blood Maledict use is restored automatically on a critical hit with a rite weapon.
-      The <strong>Regain Blood Maledict</strong> activity is a manual fallback. The once-per-turn reroll is manual.</p>
+      <p><em>Automation:</em> you're offered the reroll when a hemocraft die comes up badly, once per turn, and a critical
+      hit with a rite weapon gives back a Blood Maledict use. <strong>Regain Blood Maledict</strong> is there in case you
+      need to do it by hand.</p>
     `),
     activities: [utilityActivity("sanguine-mastery:regain", {
       name: "Regain Blood Maledict",
-      activation: "none",
+      activation: "special",
       activationCondition: "You score a critical hit with a weapon that has an active crimson rite.",
       consume: [uses("blood-maledict", "-1")]
     })]

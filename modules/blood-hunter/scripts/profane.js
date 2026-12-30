@@ -1,0 +1,221 @@
+/**
+ * Order of the Profane Soul: what each patron's Rite Focus does, Mystic Frenzy, and pact magic upkeep.
+ */
+import {
+  MODES, MODULE_ID, afterUse, asPlayerOf, ask, attackWith, beforeUse, bhFlag, confirm, deleteEffects, distanceBetween, escape,
+  feature, guarded, hasActiveRite, hasFeature, heal, hemocraft, isBH, isEnemy, nameOf, ownActivity, ownEffects, reactionTimeout,
+  remote, riteOn, sceneTokens, setting, struck, tokenFor, useActivity
+} from "./core.js";
+import { canReact, onCursed } from "./curses.js";
+import { rollHemocraftDie } from "./dice.js";
+import { applyEffect, hasEffect } from "./effects.js";
+import { hurtBy } from "./brand.js";
+
+const patron = (actor, slug) => feature(actor, `patron-${slug}`);
+const alive = token => (token.actor?.system.attributes?.hp?.value ?? 0) > 0;
+
+/* -------------------------------------------- */
+/*  Used from the sheet                         */
+/* -------------------------------------------- */
+
+beforeUse(async activity => {
+  if ( !isBH(activity.actor) || !bhFlag(activity, "needsRite") || hasActiveRite(activity.actor) ) return;
+  ui.notifications.warn(`${activity.name} needs an active crimson rite.`);
+  return false;
+});
+
+afterUse(async ({ actor, activity }) => {
+  if ( !isBH(actor) ) return;
+  if ( activity?.name === "Genie's Flight" ) await applyEffect(actor, patron(actor, "genie"), "genie-flight", actor);
+  else if ( activity?.name === "Halve Necrotic Damage" ) await applyEffect(actor, patron(actor, "undead"), "undead-ward", actor);
+  // Not awaited: the attack has a card of its own
+  else if ( activity?.name === "Frenzy Attack" ) attackWith(actor, "Mystic Frenzy");
+});
+
+/* -------------------------------------------- */
+/*  Hitting with a rite weapon                  */
+/* -------------------------------------------- */
+
+afterUse(async workflow => {
+  const hunter = workflow.actor;
+  if ( !isBH(hunter) || !workflow.activity?.attack || !riteOn(workflow.item) ) return;
+
+  const archfey = patron(hunter, "archfey");
+  if ( archfey ) for ( const token of hurtBy(workflow).filter(alive) ) await applyEffect(hunter, archfey, "archfey-glow", token.actor);
+
+  const fathomless = patron(hunter, "fathomless");
+  const [target] = struck(workflow).filter(alive);
+  if ( fathomless && target ) {
+    const { combat } = game;
+    const turn = combat?.started ? `${combat.id}.${combat.round}.${combat.turn}` : null;
+    if ( turn && ((combat.combatant?.actor !== hunter) || (bhFlag(hunter, "graspTurn") === turn)) ) return;
+    const movement = target.actor.system.attributes?.movement ?? {};
+    const changes = ["walk", "burrow", "climb", "fly", "swim"].filter(m => movement[m] > 0)
+      .map(m => [`system.attributes.movement.${m}`, MODES.ADD, `-${Math.min(10, movement[m])}`]);
+    if ( turn ) await hunter.setFlag(MODULE_ID, "graspTurn", turn);
+    await applyEffect(hunter, fathomless, "fathomless-slow", target.actor, { changes });
+  }
+});
+
+/* -------------------------------------------- */
+/*  Critical hits: the Great Old One            */
+/* -------------------------------------------- */
+
+afterUse(async workflow => {
+  const hunter = workflow.actor;
+  const item = isBH(hunter) ? patron(hunter, "great-old-one") : null;
+  if ( !item || !workflow.isCritical || !workflow.activity?.attack || !hasActiveRite(hunter) ) return;
+  const [target] = struck(workflow);
+  if ( !target?.actor ) return;
+  const mine = tokenFor(hunter);
+  const near = sceneTokens().filter(t => (t !== target) && (t !== mine) && !t.document.hidden && alive(t) && (distanceBetween(t, target) <= 10));
+  let chosen = [];
+  if ( near.length ) {
+    const picked = await foundry.applications.api.DialogV2.input({
+      window: { title: "Rite Focus: The Great Old One", icon: "fa-solid fa-droplet" },
+      classes: ["blood-hunter-ask"],
+      position: { width: 420 },
+      content: `<p>${escape(nameOf(target))} is frightened of you. Who else within 10 feet of it?</p><div class="blood-hunter-grid">${
+        near.map(t => `<label class="checkbox"><input type="checkbox" name="${t.id}" ${isEnemy(mine, t) ? "checked" : ""}> ${
+          escape(nameOf(t))}</label>`).join("")}</div>`,
+      ok: { label: "Frighten" },
+      rejectClose: false
+    });
+    chosen = near.filter(t => picked?.[t.id]);
+  }
+  for ( const token of [target, ...chosen].filter(alive) ) await applyEffect(hunter, item, "goo-fright", token.actor);
+});
+
+/* -------------------------------------------- */
+/*  Dropping a hostile creature: the Undying    */
+/* -------------------------------------------- */
+
+afterUse(async workflow => {
+  const hunter = workflow.actor;
+  if ( !isBH(hunter) || !patron(hunter, "undying") || !hasActiveRite(hunter) ) return;
+  const mine = tokenFor(hunter);
+  const dropped = hurtBy(workflow).filter(t => isEnemy(mine, t) && !alive(t)
+    && (workflow.damageList ?? []).some(d => (d.targetUuid === t.document.uuid) && (d.oldHP > 0)));
+  for ( const token of dropped ) {
+    await heal(hunter, await rollHemocraftDie(hunter, "Rite Focus: The Undying", {
+      flavor: () => `${escape(nameOf(token))} drops to 0 hit points.`
+    }), "Rite Focus: The Undying");
+  }
+});
+
+/* -------------------------------------------- */
+/*  Cursing a creature: the Hexblade            */
+/* -------------------------------------------- */
+
+onCursed(async (hunter, token) => {
+  const item = patron(hunter, "hexblade");
+  if ( !item || !hasActiveRite(hunter) ) return;
+  const [curse] = ownEffects(token.actor, k => k.startsWith("curse-"), hunter)
+    .sort((a, b) => (b._stats.createdTime ?? 0) - (a._stats.createdTime ?? 0));
+  await applyEffect(hunter, item, "hexblade-curse", token.actor, { expires: bhFlag(curse, "expires") ?? "sourceNextTurnEnd" });
+});
+
+/* -------------------------------------------- */
+/*  Necrotic damage: the Undead                 */
+/* -------------------------------------------- */
+
+remote("offerWard", async (hunterUuid, content) => {
+  const hunter = fromUuidSync(hunterUuid);
+  const answer = await ask({
+    title: "Rite Focus: The Undead", content, timeout: reactionTimeout(),
+    buttons: [{ action: "yes", label: "Halve it" }, { action: "no", label: "Not now" }]
+  });
+  if ( answer !== "yes" ) return false;
+  return !!await useActivity(ownActivity(patron(hunter, "undead"), "Halve Necrotic Damage"));
+});
+
+Hooks.on("midi-qol.preAllRollsComplete", guarded("Halving necrotic damage", async workflow => {
+  const rolls = [...(workflow.damageRolls ?? []), ...(workflow.bonusDamageRolls ?? [])].filter(r => r.options?.type === "necrotic");
+  const amount = rolls.reduce((sum, r) => sum + r.total, 0);
+  if ( !amount || (setting("reactionPrompts", "useful") === "off") ) return;
+  const { activity } = workflow;
+  const hit = activity?.attack ? struck(workflow) : [...(workflow.targets ?? [])]
+    .filter(t => !(workflow.saves?.has(t) && (activity?.damage?.onSave === "none")));
+  for ( const token of hit ) {
+    const hunter = token.actor;
+    if ( !isBH(hunter) || !patron(hunter, "undead") || !hasActiveRite(hunter) || !canReact(hunter) || hasEffect(hunter, "undead-ward") ) continue;
+    if ( hunter.system.traits.di.value.has("necrotic") ) continue;
+    const used = await asPlayerOf(hunter, "offerWard", hunter.uuid, `<p>${escape(nameOf(workflow.token ?? token))} is about to deal
+      <strong>${amount}</strong> necrotic damage to ${escape(nameOf(token))}. Use your reaction to halve it?</p>`);
+    const end = Date.now() + 3000;
+    while ( used && !hasEffect(hunter, "undead-ward") && (Date.now() < end) ) await new Promise(resolve => setTimeout(resolve, 25));
+  }
+}));
+
+Hooks.on("dnd5e.preCalculateDamage", (actor, damages, options) => {
+  if ( (options.ignore === true) || !hasEffect(actor, "undead-ward") ) return;
+  for ( const damage of damages ) if ( damage.type === "necrotic" ) damage.value /= 2;
+});
+
+Hooks.on("dnd5e.damageActor", guarded("Halving necrotic damage", async (actor, changes, options, userId) => {
+  if ( (userId === game.user.id) && hasEffect(actor, "undead-ward") ) await deleteEffects(ownEffects(actor, "undead-ward"));
+}));
+
+/* -------------------------------------------- */
+/*  Mystic Frenzy (7)                           */
+/* -------------------------------------------- */
+
+afterUse(async workflow => {
+  const hunter = workflow.actor;
+  const { item, activity } = workflow;
+  if ( !isBH(hunter) || !hasFeature(hunter, "ps-mystic-frenzy") || (item?.type !== "spell") || (item.system.level !== 0) ) return;
+  if ( (activity.activation?.type !== "action") || !game.combat?.started || (game.combat.combatant?.actor !== hunter) ) return;
+  confirm("Mystic Frenzy", "<p>You cast a cantrip with your action. Make a weapon attack as a bonus action? Target who you attack first.</p>",
+    { yes: "Attack", no: "Not now" }).then(yes => {
+    if ( yes ) return useActivity(ownActivity(feature(hunter, "ps-mystic-frenzy"), "Frenzy Attack"));
+  });
+});
+
+/* -------------------------------------------- */
+/*  Pact magic                                  */
+/* -------------------------------------------- */
+
+// The system spends the pact slot for Revealed Arcana but casts at the spell's own level. A pact slot casts at the slot's.
+Hooks.on("dnd5e.preUseLinkedSpell", (activity, usage, dialog) => {
+  const { actor } = activity;
+  if ( !isBH(actor) || !activity.item.system.identifier?.startsWith("patron-") || (activity.name !== "Revealed Arcana") ) return;
+  const pact = actor.system.spells?.pact;
+  if ( !pact?.value ) {
+    ui.notifications.warn("Revealed Arcana needs a pact magic slot, and you have none left. You regain them when you finish a short or long rest.");
+    return false;
+  }
+  usage.spell = { ...usage.spell, slot: "pact" };
+  usage.scaling = Math.max(0, pact.level - (activity.cachedSpell?.system.level ?? 2));
+  foundry.utils.setProperty(dialog, "options.display.scaling", false);
+});
+
+// A new pact slot starts out unspent, so it can be used without resting first
+const slotsBefore = new WeakMap();
+Hooks.on("dnd5e.preAdvancementManagerComplete", manager => {
+  const { value = 0, max = 0 } = manager.actor?.system.spells?.pact ?? {};
+  if ( isBH(manager.clone) ) slotsBefore.set(manager, { value, max });
+});
+Hooks.on("dnd5e.advancementManagerComplete", guarded("Pact slots", async manager => {
+  const before = slotsBefore.get(manager);
+  const pact = manager.actor?.system.spells?.pact;
+  if ( before && (pact?.max > before.max) ) {
+    await manager.actor.update({ "system.spells.pact.value": Math.min(pact.max, before.value + (pact.max - before.max)) });
+  }
+  if ( before ) await matchCastingAbility(manager.actor);
+}));
+
+/** Warlock spells use the hemocraft ability, which can be Wisdom. */
+export async function matchCastingAbility(actor) {
+  const subclass = feature(actor, "profane-soul");
+  if ( (subclass?.type !== "subclass") || !actor.isOwner ) return;
+  const { ability } = hemocraft(actor);
+  if ( subclass.system.spellcasting.ability !== ability ) await subclass.update({ "system.spellcasting.ability": ability });
+}
+
+const isAbilityChoice = item => ["hemocraft-intelligence", "variant-hemocraft-wisdom"].includes(item.system.identifier);
+for ( const hook of ["createItem", "deleteItem"] ) {
+  Hooks.on(hook, guarded("Hemocraft ability", async (item, options, userId) => {
+    if ( (userId === game.user.id) && isAbilityChoice(item) && isBH(item.actor) ) await matchCastingAbility(item.actor);
+  }));
+}
+
