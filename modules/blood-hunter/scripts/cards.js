@@ -161,7 +161,9 @@ function sourceOf(message, html) {
   const title = html.querySelector(".card-header .title")?.textContent.trim() ?? "";
   return {
     item,
-    name: item?._source?.name ?? (title.split(":")[0].replace(RITE_IN_NAME, "").trim() || "Weapon"),
+    // A weapon by its own name, a feature by what it was used for: "Celestial Healing", not the patron it comes from
+    name: (item && (item.type !== "weapon")) ? (title.split(": ").at(-1) || item.name)
+      : item?._source?.name ?? (title.split(":")[0].replace(RITE_IN_NAME, "").trim() || "Weapon"),
     rite: RITE_IN_NAME.exec(title)?.[1] ?? (bhFlag(riteOn(item), "rite") && RITE_IN_NAME.exec(item.name)?.[1]) ?? null
   };
 }
