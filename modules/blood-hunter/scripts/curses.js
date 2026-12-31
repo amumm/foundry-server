@@ -12,7 +12,7 @@ import { rollHemocraftDie, sanguineReroll } from "./dice.js";
 
 const RANGE = 30;
 const curseItem = (hunter, slug) => feature(hunter, `curse-${slug}`);
-const maledictLeft = hunter => feature(hunter, "blood-maledict")?.system.uses?.value ?? 0;
+export const maledictLeft = hunter => feature(hunter, "blood-maledict")?.system.uses?.value ?? 0;
 const actorOf = token => token?.actor;
 const signed = n => (n >= 0 ? `+${n}` : `${n}`);
 
@@ -93,7 +93,11 @@ remote("offerCurses", async (hunterUuid, tokenUuid, { content, options, auto = {
   const { slug, amplified } = options[Number(answer.slice(4))];
   const item = curseItem(hunter, slug);
   const activity = ownActivity(item, amplified ? "Amplified" : "Invoke");
-  const workflow = await useActivity(activity, { targets: (slug === "soul-eater") ? [] : [token], auto: { ...auto, prompted: true } });
+  const decided = (slug === "fallen-puppet") ? await decide(slug, hunter, token, amplified) : {};
+  if ( !decided ) return null;
+  const workflow = await useActivity(activity, {
+    targets: (slug === "soul-eater") ? [] : [token], auto: { ...auto, ...decided, prompted: true }
+  });
   if ( !workflow ) return null;
   await markReaction(hunter);
   return { slug, amplified, die: autoUse(workflow)?.die ?? null };
@@ -127,8 +131,48 @@ const OBSTACLES = {
   "muddled-mind": target => (isConcentrating(target) ? null : "isn't concentrating on anything."),
   exorcist: target => (afflictions(target).length ? null : "isn't charmed, frightened or possessed by anything the game knows about."),
   eyeless: target => (target.system.traits?.ci?.value.has("blinded") ? "can't be blinded, so this curse does nothing to it." : null),
-  corrosion: target => (target.system.traits?.ci?.value.has("poisoned") ? "is immune to being poisoned." : null)
+  corrosion: target => (target.system.traits?.ci?.value.has("poisoned") ? "is immune to being poisoned." : null),
+  "fallen-puppet": target => ((target.system.attributes?.hp?.value > 0) ? "is still standing. This curse works on a creature that drops to 0 hit points." : null)
 };
+
+/** Creatures that each curse is most likely meant for, and how to ask. The rest go on whoever is targeted. */
+const AIMS = {
+  exorcist: { question: "Who do you free?", friendly: true, need: ailment },
+  "fallen-puppet": { question: "Who rises for one last attack?", need: actor => ((actor.system.attributes?.hp?.value === 0) ? "at 0 hit points" : "") }
+};
+
+/** Curses whose amplified version is an effect of its own, which takes the place of the plain one. */
+const isStronger = key => key.endsWith("-amplified");
+const replaces = slug => {
+  const { normal, amplified } = EFFECTS[slug] ?? { normal: [], amplified: [] };
+  return amplified.some(isStronger) ? normal.filter(key => !amplified.includes(key)) : [];
+};
+
+const spentSlot = hunter => {
+  const { value = 0, max = 0 } = hunter.system.spells?.pact ?? {};
+  return value < max;
+};
+const canAmplifySoulEater = item => (ownActivity(item, "Amplified")?.uses.value ?? 1) > 0;
+
+/**
+ * What a curse needs to know that its player decides. Asked before anything is spent, so that closing the window costs nothing.
+ * Resolves to null if they back out.
+ */
+async function decide(slug, hunter, token, amplified) {
+  if ( slug === "exposure" ) {
+    const types = await pickDamageTypes(amplified);
+    return types?.length ? { types } : null;
+  }
+  if ( slug === "fallen-puppet" ) {
+    const puppet = await planPuppet(hunter, token, amplified);
+    return puppet && { puppet };
+  }
+  if ( (slug === "exorcist") && amplified ) {
+    const culprit = await findCulprit(hunter, token);
+    return (culprit === null) ? null : { culprit };
+  }
+  return {};
+}
 
 beforeUse(async (activity, { token, config, workflow }) => {
   const slug = bhFlag(activity, "curse");
@@ -139,13 +183,21 @@ beforeUse(async (activity, { token, config, workflow }) => {
     ui.notifications.warn("You have no uses of Blood Maledict left. They come back when you finish a short or long rest.");
     return false;
   }
-  if ( slug === "soul-eater" ) return;
+  if ( slug === "soul-eater" ) {
+    if ( !amplified ) return;
+    if ( !canAmplifySoulEater(activity.item) ) {
+      ui.notifications.warn("You have already amplified this curse. You can again after a long rest.");
+      return false;
+    }
+    return spentSlot(hunter) || confirm(activity.item.name, `<p>You haven't spent a pact magic slot, so there is none to regain and
+      amplifying adds nothing. Amplify it anyway?</p>`);
+  }
   token ??= tokenFor(hunter);
   if ( slug === "howl" ) return aimHowl(hunter, token, config, amplified);
 
-  const target = await pickTarget(token, config, (slug === "exorcist")
-    ? { title: activity.item.name, question: "Who do you free?", range: RANGE, friendly: true, need: ailment }
-    : { title: activity.item.name, question: "Who do you curse?", range: RANGE });
+  const target = await pickTarget(token, config, {
+    title: activity.item.name, question: "Who do you curse?", range: RANGE, ...(AIMS[slug] ?? {})
+  });
   if ( !target || lacksGM([target]) ) return false;
   aim(config, [target]);
 
@@ -155,6 +207,10 @@ beforeUse(async (activity, { token, config, workflow }) => {
   if ( token && (distance > RANGE) ) problems.push(`${name} is ${distance} feet away and curses reach ${RANGE} feet.`);
   const obstacle = OBSTACLES[slug]?.(target.actor, amplified);
   if ( obstacle ) problems.push(`${name} ${obstacle}`);
+  if ( !AIMS[slug] && token && !isEnemy(token, target) ) problems.push(`${name} is on your side.`);
+  if ( !amplified && replaces(slug).length && EFFECTS[slug].amplified.some(key => hasEffect(target.actor, key, hunter)) ) {
+    problems.push(`${name} is already under your amplified curse, which does more than this one.`);
+  }
   const bloodless = !amplified && !affects(hunter, target.actor);
   if ( bloodless ) problems.push(`${name} has no blood, so only an amplified curse works on it.`);
 
@@ -171,31 +227,38 @@ beforeUse(async (activity, { token, config, workflow }) => {
     });
     if ( answer === "amplify" ) {
       const other = ownActivity(hunter.items.get(activity.item.id), "Amplified");
-      useActivity(other, { targets: [target], auto: { checked: true } }).catch(err => report("Amplifying a curse failed", err));
+      const auto = await decide(slug, hunter, target, true);
+      if ( auto ) useActivity(other, { targets: [target], auto: { checked: true, ...auto } })
+        .catch(err => report("Amplifying a curse failed", err));
       return false;
     }
     if ( answer !== "yes" ) return false;
   }
 
-  if ( slug === "exposure" ) {
-    const types = await pickDamageTypes(amplified);
-    if ( !types?.length ) return false;
-    note(workflow, { types });
-  }
+  const decided = await decide(slug, hunter, target, amplified);
+  if ( !decided ) return false;
+  note(workflow, decided);
 });
 
-/** Howl at every enemy in range who can hear it, unless the player already chose targets. Asks about neutral bystanders. */
+/**
+ * Howl at every enemy in range who can hear it, unless the player already chose targets. Asks about neutral bystanders, and when
+ * just one of several enemies is targeted, as that is usually whoever was attacked last.
+ */
 async function aimHowl(hunter, token, config, amplified) {
   const reach = amplified ? 60 : RANGE;
   const inReach = t => (t !== token) && (distanceBetween(token, t) <= reach) && !hasEffect(t.actor, "curse-howl-immune", hunter)
     && !t.actor.statuses.has("deafened") && (t.actor.system.attributes?.hp?.value > 0)
     && (amplified || affects(hunter, t.actor));
   const chosen = targets().filter(t => t !== token);
-  let heard = (chosen.length ? chosen : sceneTokens().filter(t => isEnemy(token, t) && !t.document.hidden)).filter(inReach);
+  const around = sceneTokens().filter(t => isEnemy(token, t) && !t.document.hidden && inReach(t));
+  let heard = chosen.length ? chosen.filter(inReach) : around;
   const isNeutral = t => t.document.disposition === CONST.TOKEN_DISPOSITIONS.NEUTRAL;
-  if ( !chosen.length && heard.some(isNeutral) ) {
-    heard = await pickCreatures("Blood Curse of the Howl", "Who has to save against the howl?", heard, { ok: "Howl", ticked: t => !isNeutral(t) });
-    if ( !heard ) return false;
+  const leftOver = (chosen.length === 1) && around.some(t => t !== chosen[0]);
+  if ( leftOver || (!chosen.length && around.some(isNeutral)) ) {
+    heard = await pickCreatures("Blood Curse of the Howl", "Who has to save against the howl?", [...new Set([...heard, ...around])], {
+      ok: "Howl", ticked: t => isEnemy(token, t) && (chosen.includes(t) || !isNeutral(t))
+    });
+    if ( !heard?.length ) return false;
   }
   if ( !heard.length ) {
     ui.notifications.warn(`No ${chosen.length ? "targeted creature" : "enemy"} within ${reach} feet can be affected by the howl.`);
@@ -205,8 +268,11 @@ async function aimHowl(hunter, token, config, amplified) {
   aim(config, heard);
 }
 
+/** Midi-QOL lists these among the damage types, but nothing deals or resists them. */
+const NOT_DAMAGE = ["none", "midi-none", "vitality"];
+
 async function pickDamageTypes(amplified) {
-  const rows = Object.entries(CONFIG.DND5E.damageTypes).filter(([, t]) => !t.isPseudo)
+  const rows = Object.entries(CONFIG.DND5E.damageTypes).filter(([key, t]) => !t.isPseudo && !NOT_DAMAGE.includes(key))
     .map(([key, { label }]) => `<label class="checkbox"><input type="checkbox" name="${key}"> ${label}</label>`).join("");
   const picked = await foundry.applications.api.DialogV2.input({
     window: { title: "Blood Curse of Exposure", icon: "fa-solid fa-droplet" },
@@ -236,6 +302,9 @@ afterUse(async workflow => {
 
   for ( const key of EFFECTS[slug]?.[amplified ? "amplified" : "normal"] ?? [] ) {
     for ( const token of hit ) await applyEffect(hunter, item, key, token.actor);
+  }
+  if ( amplified ) for ( const key of replaces(slug) ) {
+    for ( const token of hit ) await deleteEffects(ownEffects(token.actor, key, hunter));
   }
   await SPECIAL[slug]?.({ hunter, item, amplified, workflow, auto, token: hit[0], tokens: hit });
   if ( slug === "soul-eater" ) return;
@@ -275,16 +344,15 @@ const SPECIAL = {
     }
   },
 
-  async exorcist({ hunter, item, amplified, token }) {
+  async exorcist({ hunter, item, amplified, auto, token }) {
     if ( !token ) return;
     const removed = afflictions(token.actor);
-    const sources = removed.map(sourceOf).filter(Boolean);
     const names = named(removed);
     await cureEffects(removed);
     await sayLine(hunter, item.name, names.length
       ? `${escape(nameOf(token))} is freed from ${names.join(", ")}.`
       : `${escape(nameOf(token))} is no longer charmed, frightened or possessed.`);
-    if ( amplified ) await backlash(hunter, item, token, sources);
+    if ( amplified && auto.culprit ) await backlash(hunter, item, fromUuidSync(auto.culprit)?.object);
   },
 
   async exposure({ hunter, item, amplified, auto, token }) {
@@ -298,16 +366,15 @@ const SPECIAL = {
     if ( amplified && token ) await applyEffect(hunter, item, "curse-eyeless", token.actor);
   },
 
-  async "fallen-puppet"({ hunter, amplified, token }) {
-    // Not awaited: choosing a victim can take longer than the curse itself
-    if ( token ) puppet(hunter, token, amplified).catch(err => report("Fallen Puppet failed", err));
+  async "fallen-puppet"({ hunter, amplified, auto, token }) {
+    // Not awaited: the attack has a card, and questions, of its own
+    if ( token && auto.puppet ) asGM("puppetAttack", hunter.uuid, token.document.uuid, { ...auto.puppet, amplified })
+      .catch(err => report("Fallen Puppet failed", err));
   },
 
   async "soul-eater"({ hunter, item, amplified }) {
-    if ( !amplified ) return;
-    const pact = hunter.system.spells?.pact;
-    if ( !pact?.max || (pact.value >= pact.max) ) return;
-    await hunter.update({ "system.spells.pact.value": pact.value + 1 });
+    if ( !amplified || !spentSlot(hunter) ) return;
+    await hunter.update({ "system.spells.pact.value": hunter.system.spells.pact.value + 1 });
     await sayLine(hunter, item.name, `${escape(hunter.name)} regains a pact magic spell slot.`);
   }
 };
@@ -338,12 +405,17 @@ function sourceOf(effect) {
   return doc ?? null;
 }
 
-async function backlash(hunter, item, freed, sources) {
+/** Who the backlash is for: a token's uuid, "" for nobody here, or null if the player closed the question. */
+async function findCulprit(hunter, freed) {
+  const sources = afflictions(freed.actor).map(sourceOf).filter(Boolean);
   const found = [...new Set(sources)].map(tokenFor).filter(t => t && (t !== freed));
   const options = found.length ? found : sceneTokens().filter(t => (t !== freed) && (t.actor !== hunter) && !t.document.hidden);
   const id = await choose("Exorcist: Backlash", `<p>Who had charmed, frightened or possessed ${escape(nameOf(freed))}?</p>`,
     [...options.map(t => ({ value: t.id, label: escape(nameOf(t)) })), ...(found.length ? [] : [{ value: "", label: "Nobody here" }])]);
-  const culprit = options.find(t => t.id === id);
+  return id ? options.find(t => t.id === id).document.uuid : id;
+}
+
+async function backlash(hunter, item, culprit) {
   if ( !culprit ) return;
   const activity = ownActivity(item, "Backlash");
   const workflow = await useActivity(activity, { targets: [culprit] });
@@ -505,7 +577,7 @@ Hooks.on("updateActor", guarded("A creature dropping to 0", async (actor, change
     const soulEater = curseItem(hunter, "soul-eater");
     if ( soulEater && !["construct", "undead"].includes(type) ) {
       if ( works ) options.push({ slug: "soul-eater", amplified: false, label: "Soul Eater: advantage and resistance" });
-      if ( (ownActivity(soulEater, "Amplified")?.uses.value ?? 1) > 0 ) {
+      if ( canAmplifySoulEater(soulEater) && spentSlot(hunter) ) {
         options.push({ slug: "soul-eater", amplified: true, label: "Soul Eater (Amplified): also regain a spell slot" });
       }
     }
@@ -527,14 +599,19 @@ function reachOf(activity) {
   return Math.max(5, reach);
 }
 
-async function puppet(hunter, token, amplified) {
+/** Choose what a fallen creature attacks with, and whom. Resolves to null if there is nothing to do or the player backs out. */
+async function planPuppet(hunter, token, amplified) {
   const attacks = attacksOf(token.actor);
   const name = escape(nameOf(token));
-  if ( !attacks.length ) return sayLine(hunter, "Fallen Puppet", `${name} has no weapon attack to make.`);
+  const cannot = why => {
+    ui.notifications.warn(`${nameOf(token)} ${why}`);
+    return null;
+  };
+  if ( !attacks.length ) return cannot("has no weapon attack to make.");
   const uuid = await choose("Fallen Puppet", `<p>What does ${name} attack with?</p>`, attacks.map(a => ({
     value: a.uuid, label: escape(a.item.name), hint: `${reachOf(a)} ft`
   })));
-  if ( !uuid ) return;
+  if ( !uuid ) return null;
   const attack = attacks.find(a => a.uuid === uuid);
   const speed = token.actor.system.attributes?.movement?.walk ?? 30;
   const move = amplified ? Math.floor(speed / 2) : 0;
@@ -542,15 +619,15 @@ async function puppet(hunter, token, amplified) {
   const victims = sceneTokens().filter(t => (t !== token) && !t.document.hidden && (distanceBetween(token, t) <= (reach + move))
     && (t.actor.system.attributes?.hp?.value > 0))
     .sort((a, b) => isEnemy(tokenFor(hunter), b) - isEnemy(tokenFor(hunter), a) || distanceBetween(token, a) - distanceBetween(token, b));
-  if ( !victims.length ) return sayLine(hunter, "Fallen Puppet", `${name} has nobody in reach to attack.`);
+  if ( !victims.length ) return cannot("has nobody in reach to attack.");
   const id = await choose("Fallen Puppet", `<p>Who does ${name} attack?</p>`, victims.map(t => ({
     value: t.id, label: escape(nameOf(t)), hint: `${Math.round(distanceBetween(token, t))} ft`
   })), { always: true });
   const victim = victims.find(t => t.id === id);
-  if ( victim ) await asGM("puppetAttack", hunter.uuid, uuid, token.document.uuid, victim.document.uuid, { amplified, move, reach });
+  return victim ? { attack: uuid, victim: victim.document.uuid, move, reach } : null;
 }
 
-remote("puppetAttack", async (hunterUuid, activityUuid, tokenUuid, victimUuid, { amplified, move, reach }) => {
+remote("puppetAttack", async (hunterUuid, tokenUuid, { attack: activityUuid, victim: victimUuid, amplified, move, reach }) => {
   const hunter = fromUuidSync(hunterUuid);
   const activity = await fromUuid(activityUuid);
   const place = fromUuidSync(tokenUuid);

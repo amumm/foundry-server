@@ -6,7 +6,7 @@ import {
   escape, feature, guarded, hasActiveRite, hasFeature, heal, hemocraft, isBH, isCondition, isEnemy, midiConfig, nameOf, ownActivity, ownEffects, pause, pickCreatures,
   pickTarget, reactionTimeout, remote, riteOn, sceneTokens, setting, struck, targets, tokenFor, turnKey, useActivity
 } from "./core.js";
-import { canReact, onCursed } from "./curses.js";
+import { canReact, maledictLeft, onCursed } from "./curses.js";
 import { rollHemocraftDie } from "./dice.js";
 import { applyEffect, hasEffect } from "./effects.js";
 import { hurtBy } from "./brand.js";
@@ -22,6 +22,11 @@ beforeUse(async activity => {
   if ( !isBH(activity.actor) || !bhFlag(activity, "needsRite") || hasActiveRite(activity.actor) ) return;
   ui.notifications.warn(`${activity.name} needs an active crimson rite.`);
   return false;
+});
+
+beforeUse(async ({ actor, name }) => {
+  if ( !isBH(actor) || (name !== "Genie's Flight") || !hasEffect(actor, "genie-flight") || (maledictLeft(actor) <= 0) ) return;
+  return confirm(name, "<p>You are already flying. Spend another use to start the time over?</p>");
 });
 
 beforeUse(async (activity, { token, config }) => {

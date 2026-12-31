@@ -297,8 +297,8 @@ export default function curseDocs() {
       You can choose any number of creatures you can see to be unaffected by the howl.
 
       <strong>Amplify.</strong> The range of this curse increases to 60 feet.`,
-    automation: `every enemy in range is targeted for you. To choose your own targets, target them before you howl. The
-      stun and the 24 hour immunity are tracked for you.`,
+    automation: `every enemy in range is targeted for you, or target two or more creatures first to howl at just those. With a
+      single one targeted, which may be left over from an attack, you're asked who has to save. The stun and the 24 hour immunity are tracked for you.`,
     target: targetEach(),
     rng: range("self"),
     normal: { kind: "save", ability: "wis", onSave: "none", effects: [frightened._id] },

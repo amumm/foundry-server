@@ -17,6 +17,8 @@ beforeUse(async activity => {
     ui.notifications.warn("You can't step into the aether while you're incapacitated.");
     return false;
   }
+  if ( ownEffects(actor, "aether-walk").length && (activity.item.system.uses.value > 0)
+    && !(await confirm("Aether Walk", "<p>You are already in the aether. Spend another use to start the time over?</p>")) ) return false;
   if ( game.combat?.started && (game.combat.combatant?.actor !== actor) ) {
     return confirm("Aether Walk", "<p>Aether Walk starts at the beginning of your turn, and it isn't your turn. Use it anyway?</p>");
   }

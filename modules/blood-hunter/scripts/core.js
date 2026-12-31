@@ -246,7 +246,8 @@ export function aim(config, tokens) {
 }
 
 /**
- * The one creature something is used on: the current target, or a pick from the creatures in range.
+ * The one creature something is used on: the current target, or a pick from the creatures in range. The target can be left over
+ * from an attack, so one that doesn't suit the use is asked about instead.
  * @param {Token} token               Who is using it.
  * @param {object} config             The usage that is starting.
  * @param {object} options
@@ -256,20 +257,25 @@ export function aim(config, tokens) {
  * @param {boolean} [options.friendly]  Whether it helps: list friends first, and the user too.
  * @param {(actor: Actor) => string} [options.need]  Why a creature is a likely target, for a note in the list. Those come first.
  */
-export async function pickTarget(token, config, { title, question, range = Infinity, friendly = false, need = () => "" }) {
+export async function pickTarget(token, config, { title, question, range = Infinity, friendly = false, need = null }) {
   const aimed = [...(config.midiOptions?.targetsToUse?.size ? config.midiOptions.targetsToUse : targets())];
-  if ( aimed.length === 1 ) return aimed[0];
   const rank = t => Number(isEnemy(token, t) === friendly);
-  const nearby = aimed.length ? aimed : sceneTokens()
+  const why = t => need?.(t.actor) ?? "";
+  const around = () => sceneTokens()
     .filter(t => (friendly || (t !== token)) && !t.document.hidden && (distanceBetween(token, t) <= range) && sees(token, t))
-    .sort((a, b) => (Number(!need(a.actor)) - Number(!need(b.actor))) || (rank(a) - rank(b)) || (distanceBetween(token, a) - distanceBetween(token, b)));
+    .sort((a, b) => (Number(!why(a)) - Number(!why(b))) || (rank(a) - rank(b)) || (distanceBetween(token, a) - distanceBetween(token, b)));
+  if ( aimed.length === 1 ) {
+    const suits = need ? (why(aimed[0]) || !around().some(why)) : !(friendly && isEnemy(token, aimed[0]));
+    if ( suits ) return aimed[0];
+  }
+  const nearby = (aimed.length > 1) ? aimed : around();
   if ( !nearby.length ) {
     ui.notifications.warn(`Target the creature first.${Number.isFinite(range) ? ` There is nobody you can see within ${range} feet.` : ""}`);
     return null;
   }
   const id = await choose(title, `<p>${question}</p>`, nearby.map(t => ({
     value: t.id, label: escape(nameOf(t)),
-    hint: [need(t.actor), t === token ? "you" : token ? `${Math.round(distanceBetween(token, t))} ft` : ""].filter(Boolean).join(", ")
+    hint: [why(t), t === token ? "you" : token ? `${Math.round(distanceBetween(token, t))} ft` : ""].filter(Boolean).join(", ")
   })), { always: true });
   return nearby.find(t => t.id === id) ?? null;
 }
