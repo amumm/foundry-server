@@ -619,10 +619,10 @@ async function removeQuietly(effect) {
 /** The plain condition effects the system and DAE keep in step with an actor's other effects and immunities. */
 export const isCondition = effect => /^dnd5e[a-z]+0*$/i.test(effect.id);
 
-/** Names for a chat line. A condition isn't named next to the effect that causes it. */
+/** Names for a list, as plain text. A condition isn't named next to the effect that causes it. */
 export function named(effects) {
   const causes = effects.filter(e => !isCondition(e));
-  return (causes.length ? causes : effects).map(e => escape(e.name));
+  return (causes.length ? causes : effects).map(e => e.name);
 }
 
 /** End conditions along with what causes them. DAE takes away conditions left without a cause, so give it time to. */

@@ -16,7 +16,7 @@ const RITE_IN_NAME = /\s*\((Rite of [^)]+)\)/;
 /*  Reading rolls                               */
 /* -------------------------------------------- */
 
-const { Die, NumericTerm, OperatorTerm } = foundry.dice.terms;
+const { Die, OperatorTerm } = foundry.dice.terms;
 const purpose = roll => roll.options?.["midi-qol"]?.rollType;
 const sum = numbers => numbers.reduce((total, n) => total + n, 0);
 const typeOf = type => CONFIG.DND5E.damageTypes[type] ?? CONFIG.DND5E.healingTypes[type];
@@ -35,7 +35,7 @@ function partsOf(roll) {
     const value = sign * term.total;
     if ( !Number.isFinite(value) ) return null;
     const die = term instanceof Die ? term : null;
-    if ( die || value ) parts.push({ value, die, number: term instanceof NumericTerm, flavor: term.flavor || "" });
+    if ( die || value ) parts.push({ value, die, number: !die && !term.dice?.length, flavor: term.flavor || "" });
     sign = 1;
   }
   return sum(parts.map(p => p.value)) === roll.total ? parts : null;
@@ -76,7 +76,7 @@ function damageRows(rolls, { name, rite, item, attack }) {
       if ( !own.includes(roll) ) row.ours = true;
       else if ( roll === riteRoll ) Object.assign(row, { label: part.flavor || rite, type });
       else if ( !part.flavor && (roll === own[0]) ) {
-        if ( !part.number ) row.label = name;
+        if ( fixed || !part.number ) row.label = name;
         else {
           const index = known.findIndex(k => k.value === part.value);
           const ability = CONFIG.DND5E.abilities[item?.system.abilityMod];
@@ -231,13 +231,14 @@ function dropRepeats(pills) {
 Hooks.on("dnd5e.renderChatMessage", (message, html) => {
   try {
     if ( !isBH(message.getAssociatedActor?.()) ) return;
-    const card = html.querySelector(".chat-card");
-    if ( card ) {
-      card.classList.add("blood-hunter-item");
-      dropRepeats(card.querySelectorAll(".card-footer > .pill"));
+    // Not on the card itself, because Midi-QOL sometimes closes that early and leaves half of it outside
+    const content = html.querySelector(".message-content");
+    if ( content?.querySelector(".chat-card") ) {
+      content.classList.add("blood-hunter-item");
+      dropRepeats(content.querySelectorAll(".card-footer > .pill"));
     }
     // Saves, checks and initiative. The module's own rolls are a card already
-    else if ( message.rolls?.length ) html.querySelector(".message-content:has(> .dice-roll)")?.classList.add("blood-hunter-plain");
+    else if ( message.rolls?.length && content?.querySelector(":scope > .dice-roll") ) content.classList.add("blood-hunter-plain");
     if ( message.rolls?.length && html.querySelector(".midi-results") ) redrawDamage(message, html, redrawAttack(message, html));
   } catch(err) {
     report("Drawing a card in chat failed", err);

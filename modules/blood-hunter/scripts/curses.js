@@ -357,7 +357,7 @@ const SPECIAL = {
     const names = named(removed);
     await cureEffects(removed);
     await sayLine(hunter, item.name, names.length
-      ? `${escape(nameOf(token))} is freed from ${names.join(", ")}.`
+      ? `${escape(nameOf(token))} is freed from ${escape(names.join(", "))}.`
       : `${escape(nameOf(token))} is no longer charmed, frightened or possessed.`);
     if ( amplified && auto.culprit ) await backlash(hunter, item, fromUuidSync(auto.culprit)?.object);
   },

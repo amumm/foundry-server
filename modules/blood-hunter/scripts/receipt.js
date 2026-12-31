@@ -63,7 +63,8 @@ export function drawRow({ label, note = "", value = "", was = null, die = null, 
   const amount = die && (die.results.length <= MOST_DICE)
     ? el("span", "dice", ...die.results.map(r => drawDie(die.faces, r)))
     : el("span", "value", was === null ? null : el("span", "was", `${was} → `), String(value));
-  const row = el("div", ours ? "row ours" : "row", symbol || ours ? icon(symbol || "fa-droplet") : null, el("span", "label", label),
+  const name = el("span", "label", symbol || ours ? icon(symbol || "fa-droplet") : null, label);
+  const row = el("div", ours ? "row ours" : "row", name,
     note ? el("span", "note", note) : null, el("span", "leader"), amount);
   return detail ? el("div", "entry", row, el("p", "detail", detail)) : row;
 }

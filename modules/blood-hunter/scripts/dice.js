@@ -28,6 +28,10 @@ async function postRoll(actor, roll, card) {
   return { message, card };
 }
 
+/** Change what is on a roll's card. */
+const redraw = ({ message, card }, changes) => message?.update({ content: drawCard({ ...card, ...changes }) })
+  .catch(err => report("Changing a roll's card failed", err));
+
 /* -------------------------------------------- */
 /*  Sanguine Mastery                            */
 /* -------------------------------------------- */
@@ -79,11 +83,12 @@ export async function rollHemocraftDie(actor, title, { subtitle, img, wantHigh =
   const first = await postRoll(actor, roll, {
     title, subtitle, total: roll.total, rows: [dieRow(faces, roll.total)], ...(img ? { img } : {})
   });
-  const { message, card } = await offerReroll(actor, { title, value: roll.total, faces, wantHigh }) ?? first;
+  const again = await offerReroll(actor, { title, value: roll.total, faces, wantHigh });
+  if ( again ) await redraw(first, { total: "", notes: ["Rerolled with Sanguine Mastery."] });
   // What came of it goes on the last of the two, now that the number is final
+  const { card } = again ?? first;
   const rows = await use(card.total);
-  await message?.update({ content: drawCard({ ...card, rows: [...card.rows, ...rows], notes: [remark(card.total)] }) })
-    .catch(err => report("Completing a roll in chat failed", err));
+  await redraw(again ?? first, { rows: [...card.rows, ...rows], notes: [remark(card.total)] });
   return card.total;
 }
 

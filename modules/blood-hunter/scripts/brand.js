@@ -53,7 +53,7 @@ export async function applyBrand(hunter, token) {
   await cureEffects(illusions);
   await applyEffect(hunter, item, "branded", token.actor, { changes, description: base + note });
   await sayLine(hunter, RETALIATION, `${escape(nameOf(token))} is branded.`);
-  if ( illusions.length ) await sayLine(hunter, "Brand of Axiom", `${escape(nameOf(token))} loses ${named(illusions).join(", ")}.`);
+  if ( illusions.length ) await sayLine(hunter, "Brand of Axiom", `${escape(nameOf(token))} loses ${escape(named(illusions).join(", "))}.`);
   if ( hasFeature(hunter, "mu-brand-axiom") && isTransformed(token.actor) ) await forceTrueForm(hunter, token);
 }
 

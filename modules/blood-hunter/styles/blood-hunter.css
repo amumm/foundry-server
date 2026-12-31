@@ -20,6 +20,8 @@
 /* A total or a heading, and under it a line for everything that went into it. */
 .blood-hunter-receipt {
   white-space: normal;
+  word-break: normal;
+  overflow-wrap: break-word;
   text-align: start;
   font-size: 0.875rem;
   line-height: 1.25;
@@ -105,15 +107,17 @@
   display: none;
 }
 
+/* With large text, what a line is worth goes on a line of its own */
 .blood-hunter-receipt .blood-hunter-row {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 0.375rem;
   min-height: 1.5rem;
 }
 
-.blood-hunter-receipt .blood-hunter-row > i {
-  flex: none;
+.blood-hunter-receipt .blood-hunter-label > i {
+  margin-inline-end: 0.375rem;
   font-size: 0.6875rem;
 }
 
@@ -140,6 +144,10 @@
   border-bottom: 1px dotted var(--blood-hunter-line);
 }
 
+.blood-hunter-receipt :is(.blood-hunter-value, .blood-hunter-dice, .blood-hunter-total) {
+  margin-inline-start: auto;
+}
+
 .blood-hunter-receipt .blood-hunter-value {
   white-space: nowrap;
   font-weight: bold;
@@ -148,6 +156,8 @@
 
 .blood-hunter-receipt .blood-hunter-dice {
   display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
   gap: 0.25rem;
 }
 
@@ -246,6 +256,7 @@
 
 .blood-hunter-card .blood-hunter-banner {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 0.5rem;
 }
@@ -264,7 +275,7 @@
   flex: 1;
   flex-direction: column;
   gap: 0.125rem;
-  min-width: 0;
+  min-width: min-content;
 }
 
 .blood-hunter-card .blood-hunter-name {
@@ -349,6 +360,7 @@
   line-height: 1.35;
 }
 
+.blood-hunter-card button,
 .blood-hunter-item .card-buttons button {
   border: 1px solid var(--blood-hunter-line);
   border-radius: 3px;
@@ -365,6 +377,7 @@
 }
 
 .blood-hunter-item .supplement {
+  margin-block: 0.125rem 0.25rem;
   padding: 0;
   color: var(--blood-hunter-soft);
   font-size: 0.8125rem;
@@ -419,14 +432,26 @@
   color: var(--blood-hunter-soft);
   font-size: 0.875rem;
   text-align: start;
+  word-break: normal;
+  overflow-wrap: break-word;
 }
 
 .blood-hunter-plain .dice-result > .dice-total {
   grid-area: 1 / 2;
-  padding-inline: 0.5rem;
+  display: flex;
+  align-items: center;
+  gap: 0.375rem;
+  padding-inline-end: 0.25rem;
   font-family: var(--blood-hunter-slab);
   font-size: 1.75rem;
   line-height: 1.15;
+}
+
+/* dnd5e's marks for success and failure float over a total that is as wide as the message */
+.blood-hunter-plain .dice-result > .dice-total > .icons {
+  position: static;
+  order: -1;
+  font-size: 1rem;
 }
 
 /* Where dnd5e has the arrow that opens the dice */
