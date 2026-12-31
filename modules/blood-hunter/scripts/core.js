@@ -96,6 +96,9 @@ export function struck(workflow) {
   return [];
 }
 
+/** Whether Midi-QOL works out who made their save. */
+export const checksSaves = () => midiConfig().autoCheckSaves !== "none";
+
 /** Total of the damage rolled, including bonus damage. */
 export const damageRolled = workflow => (workflow?.damageTotal ?? 0) + (workflow?.bonusDamageTotal ?? 0);
 
@@ -183,9 +186,35 @@ Hooks.on("midi-qol.preTargeting", async ({ activity, token, config, dialog }) =>
 
 Hooks.on("midi-qol.preAbort", workflow => returnTargets(workflow));
 
+/**
+ * Run once for each attack roll that was made: fn(workflow). A miss that nobody rolls damage for never gets to the steps after use,
+ * at a table where hits or damage are done by hand.
+ */
+export function afterAttackRoll(name, fn) {
+  const seen = new WeakSet();
+  Hooks.on("midi-qol.AttackRollComplete", guarded(name, async workflow => {
+    if ( !workflow.attackRoll || seen.has(workflow) ) return;
+    seen.add(workflow);
+    await fn(workflow);
+  }));
+}
+
+/** Run once damage is rolled and it is known who takes it: fn(workflow). With saves rolled by hand, that is before anyone saves. */
+export function beforeDamage(name, fn) {
+  const seen = new WeakSet();
+  Hooks.on("midi-qol.DamageRollComplete", guarded(name, async workflow => {
+    if ( !workflow.hasSave || checksSaves() ) return;
+    seen.add(workflow);
+    await fn(workflow);
+  }));
+  Hooks.on("midi-qol.preAllRollsComplete", guarded(name, async workflow => {
+    if ( !seen.has(workflow) ) await fn(workflow);
+  }));
+}
+
 /** A use that is refused or called off before it plays out resolves to nothing, without a word from Midi-QOL. */
 export function wrapUse() {
-  for ( const type of ["heal", "save", "utility"] ) {
+  for ( const type of ["damage", "heal", "save", "utility"] ) {
     libWrapper.register(MODULE_ID, `CONFIG.DND5E.activityTypes.${type}.documentClass.prototype.use`, async function(wrapped, usage = {}, ...args) {
       let results;
       try {
@@ -572,7 +601,16 @@ export async function dealDamage(source, targetToken, formula, type, title) {
     flavor: title, itemCardUuid: "new"
   });
   dealt.set(workflow, title);
+  // The card is for the creature that takes the damage, not for whoever this user has targeted
+  const { actor } = targetToken;
+  const label = Hooks.on("dnd5e.preCreateUsageMessage", (activity, message) => {
+    if ( activity.uuid !== workflow.activity.uuid ) return;
+    foundry.utils.setProperty(message, "data.flags.dnd5e.targets", [{
+      name: targetToken.name, img: actor.img, uuid: actor.uuid, ac: actor.system.attributes?.ac?.value ?? null
+    }]);
+  });
   await Promise.race([done, pause(5000)]);
   Hooks.off("midi-qol.RollComplete", hook);
+  Hooks.off("dnd5e.preCreateUsageMessage", label);
   return workflow;
 }

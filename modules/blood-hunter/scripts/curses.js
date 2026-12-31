@@ -2,13 +2,14 @@
  * Blood curses: choosing and checking a target, putting the curse on it, and asking about the curses that are reactions.
  */
 import {
-  MODES, MODULE_ID, afterUse, aim, asGM, asPlayerOf, ask, autoUse, beforeUse, bhFlag, choose, confirm, cureEffects, damageRolled,
-  dealDamage, deleteEffects, distanceBetween, escape, feature, giveAdvantage, guarded, hemocraft, isBH, isBloodless, isEnemy, isHelpless,
-  lacksGM, list, midiConfig, named, nameOf, note, ownActivity, ownEffects, pause, pickCreatures, pickTarget, playerOf, reactionTimeout, remote, report,
-  sayLine, sceneTokens, sees, setting, struck, targets, tokenFor, turnKey, updateEffect, useActivity
+  MODES, MODULE_ID, afterAttackRoll, afterUse, aim, asGM, asPlayerOf, ask, autoUse, beforeDamage, beforeUse, bhFlag, checksSaves, choose,
+  confirm, cureEffects, damageRolled, dealDamage, deleteEffects, distanceBetween, escape, feature, giveAdvantage, guarded, hemocraft, isBH, isBloodless,
+  isEnemy, isHelpless, lacksGM, list, midiConfig, named, nameOf, note, ownActivity, ownEffects, pause, pickCreatures, pickTarget, playerOf,
+  reactionTimeout, remote, report, sayLine, sceneTokens, sees, setting, struck, targets, tokenFor, turnKey, updateEffect, useActivity
 } from "./core.js";
 import { applyEffect, hasEffect, hunterOf, onTurnStart } from "./effects.js";
 import { rollHemocraftDie, sanguineReroll } from "./dice.js";
+import { onHandSave, repeats } from "./saves.js";
 
 const RANGE = 30;
 const curseItem = (hunter, slug) => feature(hunter, `curse-${slug}`);
@@ -23,8 +24,9 @@ export function maledictSpent(hunter) {
 const actorOf = token => token?.actor;
 const signed = n => (n >= 0 ? `+${n}` : `${n}`);
 
-/** The effects each curse puts on its target. Binding, Howl and Backlash are saves, so Midi-QOL applies theirs. */
+/** The effects each curse puts on its target. Those of Binding are for a failed save, and Howl has steps of its own. */
 const EFFECTS = {
+  binding: { normal: ["curse-binding"], amplified: ["curse-binding-amplified"] },
   anxious: { normal: ["curse-anxious"], amplified: ["curse-anxious", "curse-anxious-amplified"] },
   "bloated-agony": { normal: ["curse-bloated-agony"], amplified: ["curse-bloated-agony-amplified"] },
   corrosion: { normal: ["curse-corrosion"], amplified: ["curse-corrosion-amplified"] },
@@ -311,47 +313,48 @@ afterUse(async workflow => {
   const auto = autoUse(workflow) ?? {};
   const hit = [...(workflow.targets ?? [])].filter(actorOf);
 
-  for ( const key of EFFECTS[slug]?.[amplified ? "amplified" : "normal"] ?? [] ) {
-    for ( const token of hit ) await applyEffect(hunter, item, key, token.actor);
-  }
-  if ( amplified ) for ( const key of replaces(slug) ) {
-    for ( const token of hit ) await deleteEffects(ownEffects(token.actor, key, hunter));
-  }
+  // The rest waits for the saves to be rolled
+  const isSave = activity.type === "save";
+  if ( isSave && !checksSaves() ) return;
+  // A creature that saved isn't cursed
+  const landed = isSave ? hit.filter(t => workflow.failedSaves?.has(t)) : hit;
+
+  for ( const token of landed ) await afflict(hunter, item, slug, amplified, token, { unlessThere: isSave && appliesEffects() });
   await SPECIAL[slug]?.({ hunter, item, amplified, workflow, auto, token: hit[0], tokens: hit });
   if ( slug === "soul-eater" ) return;
-  // A creature that saved isn't cursed
-  const landed = ((activity.type === "save") && checksSaves()) ? hit.filter(t => workflow.failedSaves?.has(t)) : hit;
-  for ( const token of landed ) {
-    if ( token.actor === hunter ) continue;
-    for ( const fn of cursed ) await fn(hunter, token, { slug, amplified });
-  }
+  for ( const token of landed ) await curseLanded(hunter, token, { slug, amplified });
 });
 
-/** Put save effects on creatures that failed, when the table has Midi-QOL checking saves but not applying effects. */
-async function ensureEffects(hunter, item, key, tokens) {
-  for ( const token of tokens ) {
-    if ( !hasEffect(token.actor, key, hunter) ) await applyEffect(hunter, item, key, token.actor);
-  }
+async function curseLanded(hunter, token, details) {
+  if ( token.actor !== hunter ) for ( const fn of cursed ) await fn(hunter, token, details);
 }
 
-const checksSaves = () => midiConfig().autoCheckSaves !== "none";
-const canFear = target => !target.actor.system.traits?.ci?.value.has("frightened");
+/** Whether Midi-QOL puts the effects of a save on creatures that fail. */
+const appliesEffects = () => midiConfig().autoItemEffects !== "off";
+
+/** Put a curse's effects on a creature. */
+async function afflict(hunter, item, slug, amplified, token, { unlessThere = false } = {}) {
+  for ( const key of EFFECTS[slug]?.[amplified ? "amplified" : "normal"] ?? [] ) {
+    if ( !unlessThere || !hasEffect(token.actor, key, hunter) ) await applyEffect(hunter, item, key, token.actor);
+  }
+  if ( amplified ) for ( const key of replaces(slug) ) await deleteEffects(ownEffects(token.actor, key, hunter));
+}
+
+/** What a howl does to a creature, given what it rolled. */
+async function howlAt(hunter, item, token, total, saved, dc) {
+  const { actor } = token;
+  if ( saved ) return applyEffect(hunter, item, "curse-howl-immune", actor);
+  if ( actor.system.traits?.ci?.value.has("frightened") ) return;
+  if ( !hasEffect(actor, "curse-howl", hunter) || !appliesEffects() ) await applyEffect(hunter, item, "curse-howl", actor);
+  // Stunned only while frightened
+  if ( (dc - total) >= 5 ) await applyEffect(hunter, item, "curse-howl-stunned", actor);
+}
 
 const SPECIAL = {
-  async binding({ hunter, item, workflow }) {
-    if ( checksSaves() ) await ensureEffects(hunter, item, "curse-binding", workflow.failedSaves ?? []);
-  },
-
   async howl({ hunter, item, workflow }) {
-    if ( !checksSaves() ) return;
     const { dc } = hemocraft(hunter);
-    await ensureEffects(hunter, item, "curse-howl", [...(workflow.failedSaves ?? [])].filter(canFear));
     for ( const { target, rollTotal } of workflow.saveDisplayData ?? [] ) {
-      const total = Number(rollTotal);
-      if ( !target?.actor || !Number.isFinite(total) ) continue;
-      if ( workflow.saves?.has(target) ) await applyEffect(hunter, item, "curse-howl-immune", target.actor);
-      // Stunned only while frightened
-      else if ( ((dc - total) >= 5) && canFear(target) ) await applyEffect(hunter, item, "curse-howl-stunned", target.actor);
+      if ( target?.actor ) await howlAt(hunter, item, target, Number(rollTotal), !!workflow.saves?.has(target), dc);
     }
   },
 
@@ -389,6 +392,47 @@ const SPECIAL = {
     await sayLine(hunter, item.name, `${escape(hunter.name)} regains a pact magic spell slot.`);
   }
 };
+
+/* -------------------------------------------- */
+/*  Saves rolled by hand                        */
+/* -------------------------------------------- */
+
+onHandSave(async ({ hunter, item, activity, token, total, dc, saved, undo }) => {
+  const own = hunter.items.get(item.id);
+  const { actor } = token;
+  const slug = bhFlag(activity, "curse");
+  const lift = test => deleteEffects(ownEffects(actor, test, hunter));
+
+  if ( slug === "howl" ) {
+    if ( undo ) await lift(key => ["curse-howl", "curse-howl-stunned"].includes(key));
+    else if ( !saved ) await lift("curse-howl-immune");
+    await howlAt(hunter, own, token, total, saved, dc);
+  }
+  else if ( slug === "binding" ) {
+    if ( !saved ) await afflict(hunter, own, slug, bhFlag(activity, "amplified"), token);
+    else if ( undo ) await lift(key => EFFECTS.binding.normal.includes(key) || EFFECTS.binding.amplified.includes(key));
+  }
+  else if ( (activity?.name === "Backlash") && (item.system.identifier === "curse-exorcist") ) {
+    if ( !saved ) await applyEffect(hunter, own, "curse-exorcist-backlash", actor);
+    else if ( undo ) await lift("curse-exorcist-backlash");
+  }
+  else if ( saved ) {
+    const over = ownEffects(actor, (key, effect) => key.startsWith("curse-") && repeats(effect, item), hunter);
+    if ( !over.length ) return;
+    await deleteEffects(over);
+    await sayLine(hunter, item.name, `${escape(nameOf(token))} makes the save, and the curse ends.`);
+  }
+});
+
+/** The GM can also put the effects there from the card, so what a curse sets off waits for them to appear. */
+Hooks.on("createActiveEffect", guarded("A curse landing", async effect => {
+  if ( checksSaves() || !game.user.isActiveGM || !(effect.parent instanceof Actor) ) return;
+  const key = bhFlag(effect, "key") ?? "";
+  const slug = ["binding", "howl"].find(s => key.replace(/-amplified$/, "") === `curse-${s}`);
+  const hunter = slug ? hunterOf(effect) : null;
+  const token = tokenFor(effect.parent);
+  if ( hunter && token ) await curseLanded(hunter, token, { slug });
+}));
 
 /** What hangs on a curse ends with it: the stun of a howl, and the Hexblade's extra damage. */
 Hooks.on("deleteActiveEffect", guarded("A curse ending", async (effect, options, userId) => {
@@ -430,7 +474,12 @@ async function backlash(hunter, item, culprit) {
   if ( !culprit ) return;
   const activity = ownActivity(item, "Backlash");
   const workflow = await useActivity(activity, { targets: [culprit] });
-  if ( workflow && checksSaves() ) await ensureEffects(hunter, item, "curse-exorcist-backlash", workflow.failedSaves ?? []);
+  if ( !workflow || !checksSaves() ) return;
+  for ( const { actor } of workflow.failedSaves ?? [] ) {
+    if ( !hasEffect(actor, "curse-exorcist-backlash", hunter) || !appliesEffects() ) {
+      await applyEffect(hunter, item, "curse-exorcist-backlash", actor);
+    }
+  }
 }
 
 /* -------------------------------------------- */
@@ -480,7 +529,7 @@ const until = async (test, ms = 3000) => {
   return test();
 };
 
-Hooks.on("midi-qol.preAllRollsComplete", guarded("Curse of Exposure", async workflow => {
+beforeDamage("Curse of Exposure", async workflow => {
   const { activity, item } = workflow;
   if ( !damageRolled(workflow) || !(activity?.attack || (item?.type === "spell")) ) return;
   const rolls = [...(workflow.damageRolls ?? []), ...(workflow.bonusDamageRolls ?? [])];
@@ -512,7 +561,7 @@ Hooks.on("midi-qol.preAllRollsComplete", guarded("Curse of Exposure", async work
       break;
     }
   }
-}));
+});
 
 /* -------------------------------------------- */
 /*  Eyeless                                     */
@@ -685,9 +734,9 @@ remote("puppetAttack", async (hunterUuid, tokenUuid, { attack: activityUuid, vic
 /*  Bloated Agony                               */
 /* -------------------------------------------- */
 
-afterUse(async workflow => {
+afterAttackRoll("Bloated Agony", async workflow => {
   const creature = workflow.actor;
-  if ( !workflow.activity?.attack || !workflow.attackRoll || !game.combat?.started || (game.combat.combatant?.actor !== creature) ) return;
+  if ( !game.combat?.started || (game.combat.combatant?.actor !== creature) ) return;
   const turn = turnKey();
   for ( const effect of ownEffects(creature, k => k.startsWith("curse-bloated-agony")) ) {
     const before = bhFlag(effect, "attacks");
@@ -711,8 +760,8 @@ Hooks.on("midi-qol.preAttackRollConfig", workflow => {
   }
 });
 
-afterUse(async workflow => {
-  if ( !isBH(workflow.actor) || !workflow.activity?.attack || !workflow.attackRoll ) return;
+afterAttackRoll("The advantage of Marked", async workflow => {
+  if ( !isBH(workflow.actor) ) return;
   for ( const token of workflow.targets ?? [] ) {
     const spent = ownEffects(token.actor, "curse-marked-amplified", workflow.actor);
     if ( spent.length ) await deleteEffects(spent);

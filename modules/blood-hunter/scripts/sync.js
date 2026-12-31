@@ -2,7 +2,7 @@
  * Bring blood hunters made with an earlier version of the module up to date.
  */
 import {
-  BH_CLASS, MODULE_ID, bhFlag, bhLevel, escape, guarded, hasFeature, isBH, list, midiConfig, report, setting
+  BH_CLASS, MODULE_ID, bhFlag, bhLevel, checksSaves, escape, guarded, hasFeature, isBH, list, midiConfig, report, setting
 } from "./core.js";
 import { matchCastingAbility } from "./profane.js";
 
@@ -327,11 +327,13 @@ const missingSettings = () => Object.entries(SUGGESTED).filter(([key, s]) => mid
 async function suggestMidiSettings() {
   if ( setting("midiAdvice", false) || !missingSettings().length ) return;
   await game.settings.set(MODULE_ID, "midiAdvice", true);
+  const savesByHand = checksSaves() ? "" : `<p>If you would rather keep rolling saves yourself, use the button on the chat card. The
+    module sees how that roll went, and puts a curse on the creature or ends it.</p>`;
   await ChatMessage.create({
     whisper: ChatMessage.getWhisperRecipients("GM"),
     flags: { [MODULE_ID]: { midiAdvice: true } },
     content: `<p><strong>Blood Hunter:</strong> Midi-QOL isn't set to do these things for you, so parts of the class will need a click
-      or a manual roll:</p>${list(missingSettings().map(([, s]) => s.text))}<p>Turning them on affects every character in the world.</p>
+      or a manual roll:</p>${list(missingSettings().map(([, s]) => s.text))}${savesByHand}<p>Turning them on affects every character in the world.</p>
       <button type="button" data-blood-hunter="midi">Turn these on</button>`
   });
 }

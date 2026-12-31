@@ -85,7 +85,7 @@ export default function curseDocs() {
     changes: bound
   });
   const bindingAmp = effect("curse-binding:amp", {
-    name: "Binding (Amplified)", img: chains, key: "curse-binding", expires: EXPIRES.minute,
+    name: "Binding (Amplified)", img: chains, key: "curse-binding-amplified", expires: EXPIRES.minute,
     description: "Speed 0 and no reactions. Strength save at the end of each of its turns to end the curse.",
     changes: [...bound, saveEnds("str", "Blood Curse of Binding")]
   });

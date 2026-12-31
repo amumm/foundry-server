@@ -2,9 +2,9 @@
  * Order of the Profane Soul: what each patron's Rite Focus does, Mystic Frenzy, and pact magic upkeep.
  */
 import {
-  MODES, MODULE_ID, afterUse, aim, asPlayerOf, ask, attackWith, autoUse, beforeUse, bhFlag, confirm, deleteEffects, distanceBetween,
-  escape, feature, guarded, hasActiveRite, hasFeature, heal, hemocraft, isBH, isCondition, isEnemy, midiConfig, nameOf, ownActivity, ownEffects, pause, pickCreatures,
-  pickTarget, reactionTimeout, remote, riteOn, sceneTokens, setting, struck, targets, tokenFor, turnKey, useActivity
+  MODES, MODULE_ID, afterAttackRoll, afterUse, aim, asPlayerOf, ask, attackWith, autoUse, beforeDamage, beforeUse, bhFlag, confirm,
+  deleteEffects, distanceBetween, escape, feature, guarded, hasActiveRite, hasFeature, heal, hemocraft, isBH, isCondition, isEnemy,
+  midiConfig, nameOf, ownActivity, ownEffects, pause, pickCreatures, pickTarget, reactionTimeout, remote, report, riteOn, sceneTokens, setting, struck, targets, tokenFor, turnKey, useActivity
 } from "./core.js";
 import { canReact, maledictSpent, onCursed } from "./curses.js";
 import { rollHemocraftDie } from "./dice.js";
@@ -158,7 +158,7 @@ remote("offerWard", async (hunterUuid, content) => {
   return !!await useActivity(ownActivity(patron(hunter, "undead"), "Halve Necrotic Damage"));
 });
 
-Hooks.on("midi-qol.preAllRollsComplete", guarded("Halving necrotic damage", async workflow => {
+beforeDamage("Halving necrotic damage", async workflow => {
   const rolls = [...(workflow.damageRolls ?? []), ...(workflow.bonusDamageRolls ?? [])].filter(r => r.options?.type === "necrotic");
   const amount = rolls.reduce((sum, r) => sum + r.total, 0);
   if ( !amount || (setting("reactionPrompts", "useful") === "off") ) return;
@@ -174,7 +174,7 @@ Hooks.on("midi-qol.preAllRollsComplete", guarded("Halving necrotic damage", asyn
     const end = Date.now() + 3000;
     while ( used && !hasEffect(hunter, "undead-ward") && (Date.now() < end) ) await new Promise(resolve => setTimeout(resolve, 25));
   }
-}));
+});
 
 Hooks.on("dnd5e.preCalculateDamage", (actor, damages, options) => {
   if ( (options.ignore === true) || !hasEffect(actor, "undead-ward") ) return;
@@ -192,7 +192,7 @@ Hooks.on("dnd5e.damageActor", guarded("Halving necrotic damage", async (actor, c
 /** The turn each blood hunter was last asked in, as one cantrip can be several attacks. */
 const frenzied = new Map();
 
-afterUse(async workflow => {
+function offerFrenzy(workflow) {
   const hunter = workflow.actor;
   const { item, activity } = workflow;
   if ( !isBH(hunter) || !hasFeature(hunter, "ps-mystic-frenzy") || (item?.type !== "spell") || (item.system.level !== 0) ) return;
@@ -207,7 +207,13 @@ afterUse(async workflow => {
     return useActivity(ownActivity(feature(hunter, "ps-mystic-frenzy"), "Frenzy Attack"), {
       targets: at, auto: { at: at.map(t => t.document.uuid) }
     });
-  });
+  }).catch(err => report("Mystic Frenzy failed", err));
+}
+
+afterUse(offerFrenzy);
+// Nothing more may come of a cantrip that missed, or that Midi-QOL doesn't check
+afterAttackRoll("Mystic Frenzy", workflow => {
+  if ( !workflow.hitTargets?.size || (midiConfig().autoCheckHit === "none") ) offerFrenzy(workflow);
 });
 
 /* -------------------------------------------- */

@@ -2,12 +2,13 @@
  * Brand of Castigation and what each order adds to it, plus Hardened Soul.
  */
 import {
-  BH_CLASS, MODES, MODULE_ID, afterUse, aim, asGM, asPlayerOf, ask, autoUse, beforeUse, bhFlag, confirm, cureEffects, damageRolled,
-  dealDamage, dealtFor, deleteEffects, distanceBetween, escape, feature, guarded, hasFeature, hemocraft, isBH, lacksGM, midiConfig, named, nameOf,
-  ownActivity, ownEffects, pickTarget, remote, report, riteOn, sayLine, sceneTokens, sees, struck, tokenFor, useActivity
+  BH_CLASS, MODES, MODULE_ID, afterUse, aim, asGM, asPlayerOf, ask, autoUse, beforeUse, bhFlag, checksSaves, confirm, cureEffects,
+  damageRolled, dealDamage, dealtFor, deleteEffects, distanceBetween, escape, feature, guarded, hasFeature, hemocraft, isBH, lacksGM,
+  midiConfig, named, nameOf, ownActivity, ownEffects, pickTarget, remote, report, riteOn, sayLine, sceneTokens, sees, struck, tokenFor, useActivity
 } from "./core.js";
 import { isHybrid } from "./data.js";
 import { applyEffect, hasEffect, hunterOf } from "./effects.js";
+import { onHandSave } from "./saves.js";
 
 const BRAND = "brand-of-castigation";
 const RETALIATION = "Brand of Castigation";
@@ -204,7 +205,7 @@ beforeUse(async activity => {
       stops it.</p>`, { yes: "Yes, roll the Tether", no: "No" });
     if ( !answer ) continue;
     const failed = await asPlayerOf(hunter, "tether", hunter.uuid, token.document.uuid);
-    if ( failed ) await sayLine(hunter, "Brand of Tethering", `${escape(nameOf(token))} fails to get away and stays where it is.`);
+    if ( failed ) await staysPut(hunter, token);
   }
 });
 
@@ -214,9 +215,11 @@ remote("tether", async (hunterUuid, tokenUuid) => {
   const token = fromUuidSync(tokenUuid)?.object;
   if ( !activity || !token ) return false;
   const workflow = await useActivity(activity, { targets: [token] });
-  return !!workflow && [...(workflow.failedSaves ?? [])].some(t => t.document.uuid === tokenUuid)
-    && (midiConfig().autoCheckSaves !== "none");
+  return !!workflow && checksSaves() && [...(workflow.failedSaves ?? [])].some(t => t.document.uuid === tokenUuid);
 });
+
+const staysPut = (hunter, token) => sayLine(hunter, "Brand of Tethering",
+  `${escape(nameOf(token))} fails to get away and stays where it is.`);
 
 /* -------------------------------------------- */
 /*  Brand of Axiom (Mutant 11)                  */
@@ -228,8 +231,7 @@ const isTransformed = actor => !!actor.isPolymorphed || !!actor.getFlag("dnd5e",
 async function forceTrueForm(hunter, token) {
   const item = feature(hunter, "mu-brand-axiom");
   const workflow = await useActivity(ownActivity(item, "Force True Form"), { targets: [token] });
-  const failed = workflow && (midiConfig().autoCheckSaves !== "none") && workflow.failedSaves?.has(token);
-  if ( failed ) await revert(hunter, item, token);
+  if ( workflow && checksSaves() && workflow.failedSaves?.has(token) ) await revert(hunter, item, token);
 }
 
 async function revert(hunter, item, token) {
@@ -252,8 +254,14 @@ remote("revertForm", async tokenUuid => {
 afterUse(async workflow => {
   const { actor: hunter, item } = workflow;
   if ( !isBH(hunter) || (item?.system.identifier !== "mu-brand-axiom") || workflow.workflowOptions?.bloodHunter ) return;
-  if ( midiConfig().autoCheckSaves === "none" ) return;
-  for ( const token of workflow.failedSaves ?? [] ) await revert(hunter, item, token);
+  if ( checksSaves() ) for ( const token of workflow.failedSaves ?? [] ) await revert(hunter, item, token);
+});
+
+onHandSave(async ({ hunter, item, activity, token, saved }) => {
+  if ( saved ) return;
+  const { identifier } = item.system;
+  if ( identifier === "mu-brand-axiom" ) await revert(hunter, hunter.items.get(item.id), token);
+  else if ( (identifier === "brand-of-tethering") && (activity?.name === "Tether") ) await staysPut(hunter, token);
 });
 
 /** A branded creature that takes another form has to save straight away. */
