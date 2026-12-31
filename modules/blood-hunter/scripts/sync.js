@@ -13,6 +13,9 @@ const WEAPON_FIELDS = ["damage", "properties", "type", "range", "proficient"];
 /** Effects earlier versions put on features and this one no longer has. */
 const RETIRED_EFFECTS = new Set(["AkDDUDk4oOsTWdkG", "lJGEooes2pQ5Ef4g", "7gQJZalwofCu5Ogf", "WiixcZpQUMTuAEz4"]);
 
+/** A picture for the Order of the Ghostslayer that Foundry doesn't have. */
+const LOST_ICON = "icons/magic/holy/sword-glow-holy-white.webp";
+
 let compendiumIndex = null;
 
 async function getCompendiumIndex() {
@@ -254,6 +257,7 @@ export async function syncActor(actor, { notify = false } = {}) {
     if ( !source ) continue;
     if ( feature ) await syncFeature(item, source.toObject());
     else await syncAdvancement(item, source.toObject());
+    if ( item.img === LOST_ICON ) await item.update({ img: source.img });
     updated.push(item.name);
   }
 

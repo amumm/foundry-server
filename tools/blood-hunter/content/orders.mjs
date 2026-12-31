@@ -1,6 +1,6 @@
 import {
   EXPIRES, HEMO_DIE, HEMO_MOD, MODES, attackActivity, castActivity, damageActivity, damagePart, effect, feat, flagChange,
-  healActivity, html, makeId, naturalWeapon, range, recovery, ref, saveActivity, srdSpell, stats, stunnedSaves, targetCreature,
+  healActivity, html, icon, makeId, naturalWeapon, range, recovery, ref, saveActivity, srdSpell, stats, stunnedSaves, targetCreature,
   targetNone, targetSelf, useActivity, useMaledict, usePactSlot, uses, utilityActivity
 } from "../lib/helpers.mjs";
 
@@ -53,7 +53,7 @@ function subclass(slug, { name, img, description, advancement, spellcasting = nu
     _id: makeId(`subclass:${slug}`),
     name,
     type: "subclass",
-    img,
+    img: icon(img),
     system: {
       description: { value: html(description), chat: "" },
       source: { custom: "Blood Hunter (Critical Role)", book: "", page: "", license: "", rules: "2014", revision: 1 },
@@ -167,7 +167,7 @@ function ghostslayer() {
 
   return [subclass("order-ghostslayer", {
     name: "Order of the Ghostslayer",
-    img: "icons/magic/holy/sword-glow-holy-white.webp",
+    img: "icons/weapons/swords/sword-gold-holy.webp",
     description: `The oldest blood hunter order, dedicated to destroying undeath.`,
     advancement: [
       grant(3, ["rite-dawn", "gs-curse-specialist"]),
