@@ -252,7 +252,9 @@ const staysPut = (hunter, token) => sayLine(hunter, "Brand of Tethering",
 /*  Brand of Axiom (Mutant 11)                  */
 /* -------------------------------------------- */
 
-const isIllusion = effect => effect.statuses.has("invisible") || /invisib|disguise|illusion|seeming|mirror image|\bblur\b/i.test(effect.name);
+// By the names of the 2014 and 2024 effects. An illusion that torments the creature, such as Phantasmal Force, isn't one it benefits from.
+const ILLUSIONS = /invisib|disguise|(?<!seeing )illusion|seeming|changed appearance|mirror image|^duplicate [a-c]$|^masked$|\bblur(red)?\b/i;
+const isIllusion = effect => effect.statuses.has("invisible") || ILLUSIONS.test(effect.name);
 const isTransformed = actor => !!actor.isPolymorphed || !!actor.getFlag("dnd5e", "isPolymorphed");
 
 async function forceTrueForm(hunter, token) {
@@ -338,10 +340,10 @@ function charmsOrFrightens(activity) {
   return /\b(?:be(?:come)?s?|is|are|or) (?:\w+ )?(?:charmed|frightened)\b|\[\[?\/?(?:charmed|frightened)|&(?:amp;)?Reference\[(?:condition=)?(?:charmed|frightened)/i.test(text);
 }
 
-/** Warlock spells: anything cast with pact magic, or through a patron's Arcana. */
+/** Warlock spells: anything cast with pact magic, or through a class feature such as a patron's Arcana. Not those of a wand or a species. */
 function isWarlockSpell(item, actor) {
   if ( item?.type !== "spell" ) return false;
-  if ( item.getFlag("dnd5e", "cachedFor") ) return true;
+  if ( item.getFlag("dnd5e", "cachedFor") ) return item.system.linkedActivity?.item?.system.type?.value === "class";
   if ( ["pact", "atwill"].includes(item.system.method) ) return true;
   const casters = Object.values(actor.classes).filter(c => c.spellcasting && (c.spellcasting.progression !== "none"));
   return casters.length <= 1;

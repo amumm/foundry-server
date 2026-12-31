@@ -658,9 +658,13 @@ Hooks.on("updateActor", guarded("A creature dropping to 0", async (actor, change
   }
 }));
 
-/** Weapon attacks a creature could make. */
-const attacksOf = actor => actor.items.filter(i => (i.type === "weapon") && i.system.activities?.getByType("attack").length)
-  .flatMap(i => i.system.activities.getByType("attack").filter(a => ["mwak", "rwak"].includes(a.actionType)));
+const isUsedUp = ({ item, consumption }) => !!item.system.uses?.max && !(item.system.uses.value > 0)
+  && consumption.targets.some(t => (t.type === "itemUses") && !t.target);
+
+/** Weapon attacks a creature could make. Some stat blocks have theirs in a feature, such as the 2024 wraith's Life Drain. */
+const attacksOf = actor => actor.items.filter(i => ["weapon", "feat"].includes(i.type))
+  .flatMap(i => i.system.activities?.getByType("attack") ?? [])
+  .filter(a => ["mwak", "rwak"].includes(a.actionType) && !isUsedUp(a) && ((a.item.type === "weapon") || (a.activation.type === "action")));
 
 function reachOf(activity) {
   const range = activity.range ?? {};

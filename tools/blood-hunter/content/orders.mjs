@@ -435,7 +435,8 @@ function mutant() {
         magic while branded. If it has changed its shape, or tries to while branded, it must succeed on a Wisdom saving throw
         or return to its true form and be stunned until the end of your next turn.
 
-        <p><em>Automation:</em> invisibility is removed and kept off a branded creature, and the save is rolled when a
+        <p><em>Automation:</em> invisibility and illusions such as Blur, Disguise Self or Mirror Image are removed when you
+        brand a creature, and invisibility is kept off it. The save is rolled when a
         branded creature is in, or takes, another form that the game knows about. Use <strong>Force True Form</strong> for
         anything else.</p>`),
       activities: [saveActivity("mu-brand-axiom:revert", {

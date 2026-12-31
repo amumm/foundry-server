@@ -234,8 +234,9 @@ function castRevealed(activity, spell, usage, dialog) {
   foundry.utils.setProperty(dialog, "options.display.scaling", false);
 }
 
-const isRevealed = activity => isBH(activity?.actor) && (activity.name === "Revealed Arcana")
+const isArcana = (activity, name) => isBH(activity?.actor) && (activity.name === name)
   && !!activity.item.system.identifier?.startsWith("patron-");
+const isRevealed = activity => isArcana(activity, "Revealed Arcana");
 
 // From the patron
 Hooks.on("dnd5e.preUseLinkedSpell", (activity, usage, dialog) => {
@@ -245,6 +246,8 @@ Hooks.on("dnd5e.preUseLinkedSpell", (activity, usage, dialog) => {
 Hooks.on("dnd5e.preUseActivity", (activity, usage, dialog) => {
   const linked = activity.item?.type === "spell" ? activity.item.system.linkedActivity : null;
   if ( isRevealed(linked) && (activity.type !== "forward") && (usage.scaling !== false) ) return castRevealed(linked, activity.item, usage, dialog);
+  // Unsealed Arcana uses no slot, so it is cast at the spell's own level. The system would take the level of the pact slots.
+  if ( isArcana(linked, "Unsealed Arcana") ) usage.spell = { ...usage.spell, slot: `spell${activity.item.system.level}` };
 });
 
 // A new pact slot starts out unspent, so it can be used without resting first
