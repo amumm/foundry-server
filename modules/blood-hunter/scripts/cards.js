@@ -5,18 +5,11 @@
  * something isn't as expected, or this user isn't meant to see it, Midi-QOL's own version stays.
  */
 import { bhFlag, isBH, report, riteOn } from "./core.js";
+import { drawRow, el, signed } from "./receipt.js";
 
 const ORDINARY = ["Proficiency", "Attack bonus", "Magic weapon", "Magic ammunition", "Other bonuses"];
 const NOTES = { "Feral Might": "hybrid form" };
 const RITE_IN_NAME = /\s*\((Rite of [^)]+)\)/;
-/** Beyond this many dice their sum is shown instead. */
-const MOST_DICE = 4;
-
-/** Outlines in a 30 by 30 box. */
-const SHAPES = {
-  4: "M15 3 28 26H2Z", 6: "M4 4H26V26H4Z", 8: "M15 1.5 28 15 15 28.5 2 15Z", 10: "M15 1.5 28 12 28 17 15 28.5 2 17 2 12Z",
-  12: "M15 1.5 28 11 23 27H7L2 11Z", 20: "M15 1.5 27 8.2V21.8L15 28.5 3 21.8V8.2Z"
-};
 
 /* -------------------------------------------- */
 /*  Reading rolls                               */
@@ -103,29 +96,6 @@ function byType(rolls) {
 /*  Drawing                                     */
 /* -------------------------------------------- */
 
-/** An element with a class, text and children. Text is never read as HTML. */
-function el(tag, className, ...children) {
-  const element = document.createElement(tag);
-  if ( className ) element.className = `blood-hunter-${className}`;
-  element.append(...children.filter(c => (c !== null) && (c !== undefined) && (c !== "")));
-  return element;
-}
-
-const signed = n => (n < 0 ? `−${Math.abs(n)}` : `+${n}`);
-
-function drawDie(faces, { result, active }) {
-  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-  svg.setAttribute("viewBox", "0 0 30 30");
-  svg.setAttribute("aria-hidden", "true");
-  const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
-  path.setAttribute("d", SHAPES[faces] ?? SHAPES[20]);
-  svg.append(path);
-  const die = el("span", "die", svg, el("span", "", String(result)));
-  if ( !active ) die.classList.add("dropped");
-  die.dataset.faces = faces;
-  return die;
-}
-
 /** Color what belongs to a damage type like dnd5e does. The style sheet blends it with the text color. */
 function tint(element, type) {
   const { color, isPhysical } = CONFIG.DND5E.damageTypes[type] ?? {};
@@ -134,17 +104,11 @@ function tint(element, type) {
   element.style.setProperty("--blood-hunter-tint", color.css ?? String(color));
 }
 
-function drawRow({ label, value, die, ours, type }) {
-  const icon = type || ours ? el("i") : null;
-  if ( icon ) icon.className = `fa-solid ${type ? "fa-fire-flame-simple" : "fa-droplet"}`;
-  icon?.setAttribute("aria-hidden", "true");
-  const results = die?.results ?? [];
-  const few = die && (value >= 0) && (results.length <= MOST_DICE);
-  const note = NOTES[label] ?? (die && (die.faces !== 20) ? `${results.filter(r => r.active).length}d${die.faces}` : null);
-  const amount = few ? el("span", "dice", ...results.map(r => drawDie(die.faces, r)))
-    : el("span", "value", die && (value >= 0) ? String(value) : signed(value));
-  const row = el("div", "row", icon, el("span", "label", label), note ? el("span", "note", note) : null, el("span", "leader"), amount);
-  if ( ours ) row.classList.add("ours");
+/** The line for one part of a roll. */
+function drawPart({ label, value, die, ours, type }) {
+  const rolled = die && (value >= 0);
+  const note = NOTES[label] ?? (die && (die.faces !== 20) ? `${die.results.filter(r => r.active).length}d${die.faces}` : "");
+  const row = drawRow({ label, note, ours, value: rolled ? value : signed(value), die: rolled ? die : null, symbol: type ? "fa-fire-flame-simple" : "" });
   if ( type ) tint(row, type);
   return row;
 }
@@ -154,7 +118,7 @@ function drawSection({ title, total, unit = "", badge = "", rows, types = [], ex
     unit ? el("span", "unit", unit) : null, el("span", "total", String(total)));
   head.type = "button";
   head.setAttribute("aria-expanded", "true");
-  const body = el("div", "rows", ...rows.map(drawRow));
+  const body = el("div", "rows", ...rows.map(drawPart));
   if ( types.length > 1 ) body.append(el("div", "types", ...types.map(({ type, total }) => {
     const tile = el("span", "type", el("span", "", CONFIG.DND5E.damageTypes[type]?.label ?? type), el("strong", "", String(total)));
     tint(tile, type);
@@ -165,7 +129,7 @@ function drawSection({ title, total, unit = "", badge = "", rows, types = [], ex
     body.hidden = !body.hidden;
     head.setAttribute("aria-expanded", String(!body.hidden));
   });
-  return el("section", "roll", head, body);
+  return el("section", "receipt roll", head, body);
 }
 
 /* -------------------------------------------- */

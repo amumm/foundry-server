@@ -1,6 +1,8 @@
 /**
  * Shared helpers: finding features and tokens, talking to players, and doing things to documents this user doesn't own.
  */
+import { drawCard, el, picture } from "./receipt.js";
+
 export const MODULE_ID = "blood-hunter";
 export const BH_CLASS = "blood-hunter";
 
@@ -134,7 +136,7 @@ export async function attackWith(actor, title, { mode = null, at = [] } = {}) {
   if ( !weapons.length ) return ui.notifications.warn(`You have no ${mode === "offhand" ? "light melee " : ""}weapon equipped.`);
   const aimed = () => targets().length || at.length;
   if ( !aimed() ) ui.notifications.info("Target who you attack, then pick a weapon.");
-  const id = await choose(title, "<p>Which weapon do you attack with?</p>", weapons.map(w => ({ value: w.id, label: escape(w.name) })), {
+  const id = await choose(title, "<p>Which weapon do you attack with?</p>", weapons.map(w => ({ value: w.id, label: w.name, img: w.img })), {
     always: !aimed()
   });
   const [attack] = weapons.find(w => w.id === id)?.system.activities.getByType("attack") ?? [];
@@ -361,7 +363,7 @@ export async function pickTarget(token, config, { title, question, range = Infin
     return null;
   }
   const id = await choose(title, `<p>${question}</p>`, nearby.map(t => ({
-    value: t.id, label: escape(nameOf(t)),
+    value: t.id, label: nameOf(t), img: t.document.texture.src,
     hint: [why(t), t === token ? "you" : token ? `${Math.round(distanceBetween(token, t))} ft` : ""].filter(Boolean).join(", ")
   })), { always: true });
   return nearby.find(t => t.id === id) ?? null;
@@ -375,27 +377,66 @@ export const say = (actor, content, data = {}) => ChatMessage.create({
   speaker: ChatMessage.getSpeaker({ actor }), content, ...data
 });
 
-export const sayLine = (actor, title, text, data = {}) => say(actor, `<p><strong>${title}:</strong> ${text}</p>`, data);
+/** The picture of an actor's feature, by name. */
+export const imageOf = (actor, name) => actor?.items?.find(i => i.name === name)?.img ?? "";
+
+/** Say something in the module's own look. See drawCard for what goes in it. */
+export const sayCard = (actor, card, data = {}) => say(actor, drawCard({ img: imageOf(actor, card.title), ...card }), data);
+
+/** @param {string} text  HTML. The title isn't. */
+export const sayLine = (actor, title, text, data = {}) => sayCard(actor, { title, text }, data);
 
 export const list = lines => `<ul>${lines.map(l => `<li>${l}</li>`).join("")}</ul>`;
 export const escape = text => foundry.utils.escapeHTML?.(String(text ?? "")) ?? String(text ?? "");
 
-export async function heal(actor, amount, title) {
-  if ( amount <= 0 ) return;
+export function hitPoints(actor) {
+  const { value, temp } = actor.system.attributes.hp;
+  return { value, temp: temp ?? 0 };
+}
+
+/** What an actor's hit points were and are now, as lines for a card. */
+export function hitPointRows(actor, before) {
+  const now = hitPoints(actor);
+  const row = (label, key) => (before[key] === now[key] ? { label, value: now[key], note: "no change" }
+    : { label, was: before[key], value: now[key] });
+  return [row("Hit points", "value"), ...(before.temp === now.temp ? [] : [row("Temporary hit points", "temp")])];
+}
+
+/** Resolves to the lines that show it. */
+export async function restore(actor, amount) {
+  const before = hitPoints(actor);
   await actor.applyDamage(-amount);
-  await sayLine(actor, title, `${escape(actor.name)} regains ${amount} hit points.`);
+  return hitPointRows(actor, before);
+}
+
+export async function heal(actor, amount, title, img = imageOf(actor, title)) {
+  if ( amount <= 0 ) return;
+  const rows = await restore(actor, amount);
+  await sayCard(actor, { title, img, subtitle: "Hit points regained", total: `+${amount}`, rows });
 }
 
 /* -------------------------------------------- */
 /*  Asking                                      */
 /* -------------------------------------------- */
 
+/** What every question has in common. */
+const LOOK = { classes: ["blood-hunter-ask"], position: { width: 420 }, rejectClose: false };
+const windowOf = title => ({ title, icon: "fa-solid fa-droplet" });
+
+/** Put a picture in front of a button's label, and what is worth knowing about the choice behind it. */
+function dressButton(button, { label, hint, img }) {
+  if ( !button || (!hint && (img === undefined)) ) return;
+  button.classList.add("blood-hunter-choice");
+  button.replaceChildren(...[img === undefined ? null : picture(img), el("span", "label", label), hint ? el("span", "hint", hint) : null]
+    .filter(Boolean));
+}
+
 /**
  * Show a question on this client. Resolves to the chosen action, or null if it was closed or timed out.
  * @param {object} question
  * @param {string} question.title
- * @param {string} question.content
- * @param {{action: string, label: string, icon?: string, default?: boolean}[]} question.buttons
+ * @param {string} question.content  HTML.
+ * @param {{action: string, label: string, hint?: string, img?: string, default?: boolean}[]} question.buttons  Plain text.
  * @param {number} [question.timeout]  Seconds to wait before taking no answer as "no".
  */
 export async function ask({ title, content = "", buttons, timeout = 0 }) {
@@ -405,13 +446,12 @@ export async function ask({ title, content = "", buttons, timeout = 0 }) {
   if ( timeout ) timer = setTimeout(() => foundry.applications.instances.get(id)?.close(), timeout * 1000);
   try {
     return await DialogV2.wait({
-      id,
-      classes: ["blood-hunter-ask"],
-      window: { title, icon: "fa-solid fa-droplet" },
-      position: { width: 420 },
-      content,
-      buttons: buttons.map((b, i) => ({ icon: "", default: b.default ?? (i === 0), ...b })),
-      rejectClose: false
+      ...LOOK, id, content,
+      window: windowOf(title),
+      buttons: buttons.map(({ action, label, default: first }, i) => ({ action, label, icon: "", default: first ?? (i === 0) })),
+      render: (event, dialog) => {
+        for ( const b of buttons ) dressButton(dialog.element.querySelector(`button[data-action="${b.action}"]`), b);
+      }
     }) ?? null;
   } finally {
     clearTimeout(timer);
@@ -422,25 +462,27 @@ export const confirm = async (title, content, { yes = "Yes", no = "No", timeout 
   title, content, timeout, buttons: [{ action: "yes", label: yes }, { action: "no", label: no }]
 })) === "yes";
 
+/** Show a form in the same look. Resolves to {name: value}, or null. */
+export const askForm = ({ title, content, ok, width = 420 }) => foundry.applications.api.DialogV2.input({
+  ...LOOK, content, window: windowOf(title), position: { width }, ok
+});
+
 /**
  * Pick one thing from a list. One option needs no question.
- * @param {{value: string, label: string, hint?: string}[]} options
+ * @param {{value: string, label: string, hint?: string, img?: string}[]} options  Plain text.
  */
 export async function choose(title, content, options, { always = false, timeout = 0 } = {}) {
   if ( !options.length ) return null;
   if ( (options.length === 1) && !always ) return options[0].value;
   if ( options.length <= 6 ) {
-    const answer = await ask({
-      title, content, timeout,
-      buttons: options.map((o, i) => ({ action: `pick${i}`, label: o.hint ? `${o.label} (${o.hint})` : o.label }))
-    });
+    const answer = await ask({ title, content, timeout, buttons: options.map((o, i) => ({ ...o, action: `pick${i}` })) });
     return answer?.startsWith("pick") ? options[Number(answer.slice(4))].value : null;
   }
   const picked = await pickMany(title, content, [{ name: "choice", options }]);
   return picked?.choice ?? null;
 }
 
-/** One dropdown per field. Resolves to {name: value}, or null. */
+/** One dropdown per field, with options like those of choose. Resolves to {name: value}, or null. */
 export async function pickMany(title, content, fields, { ok = "OK" } = {}) {
   const row = ({ name, label = "", options, value = "" }) => `
     <div class="form-group">${label ? `<label>${label}</label>` : ""}
@@ -448,28 +490,32 @@ export async function pickMany(title, content, fields, { ok = "OK" } = {}) {
         <option value="${escape(o.value)}" ${o.value === value ? "selected" : ""}>${escape(o.label)}${o.hint ? ` (${escape(o.hint)})` : ""}</option>`).join("")}
       </select></div>
     </div>`;
-  return foundry.applications.api.DialogV2.input({
-    window: { title, icon: "fa-solid fa-droplet" },
-    classes: ["blood-hunter-ask"],
-    position: { width: 440 },
-    content: `${content}${fields.map(row).join("")}`,
-    ok: { label: ok },
-    rejectClose: false
+  return askForm({ title, content: `${content}${fields.map(row).join("")}`, ok: { label: ok } });
+}
+
+/**
+ * Tick things in a list. Resolves to the values that are ticked, or null if it was closed.
+ * @param {string} content  HTML.
+ * @param {{value: string, label: string, img?: string, ticked?: boolean}[]} options  Plain text.
+ */
+export async function tick(title, content, options, { ok }) {
+  const boxes = options.map(({ value, label, img, ticked = false }) => {
+    const box = document.createElement("input");
+    box.type = "checkbox";
+    box.name = value;
+    box.toggleAttribute("checked", ticked);
+    return el("label", "tick", box, img === undefined ? null : picture(img), el("span", "label", label));
   });
+  const picked = await askForm({ title, content: content + el("div", "grid", ...boxes).outerHTML, ok: { label: ok } });
+  return picked ? options.map(o => o.value).filter(value => picked[value]) : null;
 }
 
 /** Tick creatures in a list. Resolves to the ticked tokens, or null if it was closed. */
 export async function pickCreatures(title, question, tokens, { ok, ticked }) {
-  const picked = await foundry.applications.api.DialogV2.input({
-    window: { title, icon: "fa-solid fa-droplet" },
-    classes: ["blood-hunter-ask"],
-    position: { width: 420 },
-    content: `<p>${question}</p><div class="blood-hunter-grid">${tokens.map(t => `<label class="checkbox"><input type="checkbox"
-      name="${t.id}" ${ticked(t) ? "checked" : ""}> ${escape(nameOf(t))}</label>`).join("")}</div>`,
-    ok: { label: ok },
-    rejectClose: false
-  });
-  return picked ? tokens.filter(t => picked[t.id]) : null;
+  const ids = await tick(title, `<p>${question}</p>`, tokens.map(t => ({
+    value: t.id, label: nameOf(t), img: t.document.texture.src, ticked: ticked(t)
+  })), { ok });
+  return ids && tokens.filter(t => ids.includes(t.id));
 }
 
 /** The user who should answer for a character: whoever plays it, otherwise the GM. */

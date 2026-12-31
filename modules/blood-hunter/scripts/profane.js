@@ -3,8 +3,8 @@
  */
 import {
   BH_CLASS, MODES, MODULE_ID, afterAttackRoll, afterUse, aim, asPlayerOf, ask, attackWith, autoUse, beforeDamage, beforeUse, bhFlag, confirm,
-  deleteEffects, distanceBetween, escape, feature, guarded, hasActiveRite, hasFeature, heal, hemocraft, isBH, isCondition, isEnemy,
-  midiConfig, nameOf, ownActivity, ownEffects, pause, pickCreatures, pickTarget, reactionTimeout, remote, report, riteOn,
+  deleteEffects, distanceBetween, escape, feature, guarded, hasActiveRite, hasFeature, hemocraft, isBH, isCondition, isEnemy,
+  midiConfig, nameOf, ownActivity, ownEffects, pause, pickCreatures, pickTarget, reactionTimeout, remote, report, restore, riteOn,
   sceneTokens, setting, struck, targets, tokenFor, turnKey, useActivity
 } from "./core.js";
 import { canReact, maledictSpent, onCursed } from "./curses.js";
@@ -127,9 +127,10 @@ afterUse(async workflow => {
   const dropped = hurtBy(workflow).filter(t => isEnemy(mine, t) && !alive(t)
     && (workflow.damageList ?? []).some(d => (d.targetUuid === t.document.uuid) && (d.oldHP > 0)));
   for ( const token of dropped ) {
-    await heal(hunter, await rollHemocraftDie(hunter, "Rite Focus: The Undying", {
-      flavor: () => `${escape(nameOf(token))} drops to 0 hit points.`
-    }), "Rite Focus: The Undying");
+    await rollHemocraftDie(hunter, "Rite Focus: The Undying", {
+      subtitle: "Hit points regained", img: patron(hunter, "undying").img,
+      remark: () => `${escape(nameOf(token))} drops to 0 hit points.`, use: n => restore(hunter, n)
+    });
   }
 });
 

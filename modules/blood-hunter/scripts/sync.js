@@ -2,9 +2,10 @@
  * Bring blood hunters made with an earlier version of the module up to date.
  */
 import {
-  BH_CLASS, MODULE_ID, bhFlag, bhLevel, checksSaves, escape, guarded, hasFeature, isBH, list, midiConfig, report, setting
+  BH_CLASS, MODULE_ID, bhFlag, bhLevel, checksSaves, guarded, hasFeature, isBH, list, midiConfig, report, setting
 } from "./core.js";
 import { matchCastingAbility } from "./profane.js";
+import { drawCard } from "./receipt.js";
 
 const SYNCED_TYPES = new Set(["feat", "weapon"]);
 const LEVELLED_TYPES = new Set(["class", "subclass"]);
@@ -289,7 +290,7 @@ export async function syncActor(actor, { notify = false } = {}) {
 }
 
 async function syncWorld(version) {
-  const lines = [];
+  const rows = [];
   let anyOpen = false;
   for ( const actor of allActors() ) await guarded(`Updating the effects on ${actor.name}`, syncEffects)(actor);
   for ( const actor of game.actors ) {
@@ -297,20 +298,22 @@ async function syncWorld(version) {
     try {
       const { updated, added, open } = await syncActor(actor);
       anyOpen ||= open.length > 0;
-      lines.push(`<strong>${escape(actor.name)}</strong>: ${updated.length} features refreshed`
-        + (added.length ? `, added ${added.join(", ")}` : "") + (open.length ? `. Choices still to make: ${open.join(", ")}` : ""));
+      const detail = [added.length ? `Added ${added.join(", ")}.` : "", open.length ? `Choices still to make: ${open.join(", ")}.` : ""];
+      rows.push({ label: actor.name, value: `${updated.length} refreshed`, detail: detail.filter(Boolean).join(" ") });
     } catch(err) {
       report(`Could not update ${actor.name}`, err);
-      lines.push(`<strong>${escape(actor.name)}</strong>: update failed (see console)`);
+      rows.push({ label: actor.name, value: "Failed", detail: "The reason is in the console." });
     }
   }
   await game.settings.set(MODULE_ID, "syncedVersion", version);
-  if ( !lines.length ) return;
+  if ( !rows.length ) return;
   await ChatMessage.create({
     whisper: ChatMessage.getWhisperRecipients("GM"),
-    content: `<p><strong>Blood Hunter ${version}</strong> updated the features on your Blood Hunters:</p>${list(lines)}`
-      + (anyOpen ? `<p>To make a missing choice, unlock the character sheet, open the Features tab, and use <em>Modify Choices</em> on
-        the class level it belongs to.</p>` : "")
+    content: drawCard({
+      title: `Blood Hunter ${version}`, text: "The features on your Blood Hunters were updated.", rows,
+      notes: [anyOpen ? `To make a missing choice, unlock the character sheet, open the Features tab, and use <em>Modify Choices</em> on
+        the class level it belongs to.` : ""]
+    })
   });
 }
 
@@ -320,10 +323,10 @@ async function syncWorld(version) {
 
 /** What the automation leans on. Only settings still at Midi-QOL's "do nothing" default are suggested. */
 const SUGGESTED = {
-  autoCheckHit: { off: "none", value: "all", text: "check whether attacks hit" },
-  autoCheckSaves: { off: "none", value: "all", text: "roll and check saving throws" },
-  autoApplyDamage: { off: "none", value: "yesCard", text: "apply damage" },
-  autoItemEffects: { off: "off", value: "applyRemove", text: "apply effects such as Frightened after a failed save" }
+  autoCheckHit: { off: "none", value: "all", text: "Check whether attacks hit" },
+  autoCheckSaves: { off: "none", value: "all", text: "Roll and check saving throws" },
+  autoApplyDamage: { off: "none", value: "yesCard", text: "Apply damage" },
+  autoItemEffects: { off: "off", value: "applyRemove", text: "Apply effects such as Frightened after a failed save" }
 };
 
 const missingSettings = () => Object.entries(SUGGESTED).filter(([key, s]) => midiConfig()[key] === s.off);
@@ -336,9 +339,12 @@ async function suggestMidiSettings() {
   await ChatMessage.create({
     whisper: ChatMessage.getWhisperRecipients("GM"),
     flags: { [MODULE_ID]: { midiAdvice: true } },
-    content: `<p><strong>Blood Hunter:</strong> Midi-QOL isn't set to do these things for you, so parts of the class will need a click
-      or a manual roll:</p>${list(missingSettings().map(([, s]) => s.text))}${savesByHand}<p>Turning them on affects every character in the world.</p>
-      <button type="button" data-blood-hunter="midi">Turn these on</button>`
+    content: drawCard({
+      title: "Blood Hunter", text: `Midi-QOL isn't set to do these things for you, so parts of the class will need a click or a manual
+        roll.`,
+      body: `${list(missingSettings().map(([, s]) => s.text))}${savesByHand}<p>Turning them on affects every character in the world.</p>
+        <button type="button" data-blood-hunter="midi">Turn these on</button>`
+    })
   });
 }
 

@@ -5,10 +5,11 @@ import {
   MODES, MODULE_ID, afterAttackRoll, afterUse, aim, asGM, asPlayerOf, ask, autoUse, beforeDamage, beforeUse, bhFlag, checksSaves, choose,
   confirm, cureEffects, damageRolled, dealDamage, deleteEffects, distanceBetween, escape, feature, guarded, hemocraft, isBH, isBloodless,
   isEnemy, isHelpless, lacksGM, list, midiConfig, named, nameOf, note, ownActivity, ownEffects, pause, pickCreatures, pickTarget, playerOf,
-  reactionTimeout, remote, report, sayLine, sceneTokens, sees, setRollMode, setting, struck, targets, tokenFor, turnKey, updateEffect, useActivity
+  reactionTimeout, remote, report, sayLine, sceneTokens, sees, setRollMode, setting, struck, targets, tick, tokenFor, turnKey, updateEffect, useActivity
 } from "./core.js";
 import { applyEffect, hasEffect, hunterOf, onTurnStart } from "./effects.js";
 import { rollHemocraftDie, sanguineReroll } from "./dice.js";
+import { signed } from "./receipt.js";
 import { avoids, onHandSave, repeats } from "./saves.js";
 
 const RANGE = 30;
@@ -22,7 +23,6 @@ export function maledictSpent(hunter) {
   return true;
 }
 const actorOf = token => token?.actor;
-const signed = n => (n >= 0 ? `+${n}` : `${n}`);
 
 /** The effects each curse puts on its target. Those of Binding are for a failed save, and Howl has steps of its own. */
 const EFFECTS = {
@@ -94,7 +94,9 @@ remote("offerCurses", async (hunterUuid, tokenUuid, { content, options, auto = {
     content: `${content}<p class="hint">Blood Maledict: ${maledictLeft(hunter)} left. Amplifying costs ${die} hit points.</p>`,
     timeout: reactionTimeout(),
     buttons: [
-      ...options.map((o, i) => ({ action: `pick${i}`, label: o.label })),
+      ...options.map(({ slug, label, hint, amplified }, i) => ({
+        action: `pick${i}`, label: amplified ? `${label}, amplified` : label, hint, img: curseItem(hunter, slug)?.img ?? ""
+      })),
       { action: "no", label: "Not now" }
     ]
   });
@@ -233,7 +235,7 @@ beforeUse(async (activity, { token, config, workflow }) => {
       title: activity.item.name,
       content: list(problems),
       buttons: [
-        ...(canAmplify ? [{ action: "amplify", label: `Amplify it (${hemocraft(hunter).die} hit points)` }] : []),
+        ...(canAmplify ? [{ action: "amplify", label: "Amplify it", hint: `${hemocraft(hunter).die} hit points` }] : []),
         { action: "no", label: "Cancel" },
         { action: "yes", label: "Curse it anyway" }
       ]
@@ -285,18 +287,9 @@ async function aimHowl(hunter, token, config, amplified) {
 const NOT_DAMAGE = ["none", "midi-none", "vitality"];
 
 async function pickDamageTypes(amplified) {
-  const rows = Object.entries(CONFIG.DND5E.damageTypes).filter(([key, t]) => !t.isPseudo && !NOT_DAMAGE.includes(key))
-    .map(([key, { label }]) => `<label class="checkbox"><input type="checkbox" name="${key}"> ${label}</label>`).join("");
-  const picked = await foundry.applications.api.DialogV2.input({
-    window: { title: "Blood Curse of Exposure", icon: "fa-solid fa-droplet" },
-    classes: ["blood-hunter-ask"],
-    position: { width: 420 },
-    content: `<p>Which damage types did the attack or spell deal? The target's ${amplified ? "immunity" : "resistance"} to
-      them is taken away.</p><div class="blood-hunter-grid">${rows}</div>`,
-    ok: { label: "Expose" },
-    rejectClose: false
-  });
-  return picked ? Object.keys(picked).filter(key => picked[key]) : null;
+  const types = Object.entries(CONFIG.DND5E.damageTypes).filter(([key, t]) => !t.isPseudo && !NOT_DAMAGE.includes(key));
+  return tick("Blood Curse of Exposure", `<p>Which damage types did the attack or spell deal? The target's ${
+    amplified ? "immunity" : "resistance"} to them is taken away.</p>`, types.map(([value, { label }]) => ({ value, label })), { ok: "Expose" });
 }
 
 /* -------------------------------------------- */
@@ -375,7 +368,7 @@ const SPECIAL = {
 
   async eyeless({ hunter, item, amplified, workflow, auto, token }) {
     const name = token ? escape(nameOf(token)) : "the creature";
-    const die = await rollHemocraftDie(hunter, item.name, { flavor: n => `Subtract ${n} from ${name}'s attack roll.` });
+    const die = await rollHemocraftDie(hunter, item.name, { remark: n => `Subtract ${n} from ${name}'s attack roll.` });
     note(workflow, { die });
     if ( amplified && token ) await applyEffect(hunter, item, "curse-eyeless", token.actor);
   },
@@ -472,7 +465,7 @@ async function findCulprit(hunter, freed) {
   const found = [...new Set(sources)].map(tokenFor).filter(t => t && (t !== freed));
   const options = found.length ? found : sceneTokens().filter(t => (t !== freed) && (t.actor !== hunter) && !t.document.hidden);
   const id = await choose("Exorcist: Backlash", `<p>Who had charmed, frightened or possessed ${escape(nameOf(freed))}?</p>`,
-    [...options.map(t => ({ value: t.id, label: escape(nameOf(t)) })), ...(found.length ? [] : [{ value: "", label: "Nobody here" }])]);
+    [...options.map(t => ({ value: t.id, label: nameOf(t), img: t.document.texture.src })), ...(found.length ? [] : [{ value: "", label: "Nobody here" }])]);
   return id ? options.find(t => t.id === id).document.uuid : id;
 }
 
@@ -549,8 +542,8 @@ beforeDamage("Curse of Exposure", async workflow => {
       const immune = shrugsOff(token.actor, rolls, "di");
       const label = types => types.map(t => CONFIG.DND5E.damageTypes[t]?.label ?? t).join(", ");
       const options = [];
-      if ( resisted.length ) options.push({ slug: "exposure", amplified: false, label: "Expose it" });
-      if ( immune.length ) options.push({ slug: "exposure", amplified: true, label: "Expose it (Amplified)" });
+      if ( resisted.length ) options.push({ slug: "exposure", amplified: false, label: "Expose it", hint: "ignore the resistance" });
+      if ( immune.length ) options.push({ slug: "exposure", amplified: true, label: "Expose it", hint: "immunity becomes resistance" });
       if ( !options.length ) continue;
       const lines = [];
       if ( resisted.length ) lines.push(`resists ${label(resisted)} damage`);
@@ -589,7 +582,7 @@ Hooks.on("midi-qol.preCheckHits", guarded("Curse of the Eyeless", async workflow
     if ( !always && (hits(faces).length >= hits(0).length) ) continue;
     const options = [];
     if ( affects(hunter, token.actor) ) options.push({ slug: "eyeless", amplified: false, label: `Subtract ${die}` });
-    options.push({ slug: "eyeless", amplified: true, label: `Subtract ${die} from all its attacks this turn (Amplified)` });
+    options.push({ slug: "eyeless", amplified: true, label: `Subtract ${die}`, hint: "from all its attacks this turn" });
     const victims = [...workflow.targets].map(t => escape(nameOf(t))).join(", ") || "someone";
     const used = await offerCurses(hunter, token, {
       content: `<p><strong>${escape(nameOf(token))}</strong> attacks ${victims} with ${escape(workflow.item?.name ?? "an attack")}. Use
@@ -612,7 +605,7 @@ Hooks.on("midi-qol.preCheckHits", guarded("Rerolling Eyeless", async workflow =>
     >= (t.actor?.system.attributes?.ac?.value ?? Infinity)).length;
   if ( hits(die.faces - die.total) >= hits(0) ) return;
   const again = await sanguineReroll(hunter, {
-    title: `Eyeless against ${escape(nameOf(workflow.token))}`, value: die.total, faces: die.faces, wantHigh: true
+    title: `Eyeless against ${nameOf(workflow.token)}`, value: die.total, faces: die.faces, wantHigh: true
   });
   if ( !(again > die.total) ) return;
   const more = await new Roll(`-${again - die.total}[Eyeless reroll]`).evaluate();
@@ -637,17 +630,17 @@ Hooks.on("updateActor", guarded("A creature dropping to 0", async (actor, change
     const works = affects(hunter, actor);
     const options = [];
     if ( curseItem(hunter, "fallen-puppet") && attacksOf(actor).length && sees(near, token) ) {
-      if ( works ) options.push({ slug: "fallen-puppet", amplified: false, label: "Fallen Puppet: make it attack" });
+      if ( works ) options.push({ slug: "fallen-puppet", amplified: false, label: "Fallen Puppet", hint: "make it attack" });
       options.push({
         slug: "fallen-puppet", amplified: true,
-        label: `Fallen Puppet (Amplified): move it, ${signed(Math.max(1, hemocraft(hunter).mod))} to hit`
+        label: "Fallen Puppet", hint: `move it, ${signed(Math.max(1, hemocraft(hunter).mod))} to hit`
       });
     }
     const soulEater = curseItem(hunter, "soul-eater");
     if ( soulEater && !["construct", "undead"].includes(type) ) {
-      if ( works ) options.push({ slug: "soul-eater", amplified: false, label: "Soul Eater: advantage and resistance" });
+      if ( works ) options.push({ slug: "soul-eater", amplified: false, label: "Soul Eater", hint: "advantage and resistance" });
       if ( canAmplifySoulEater(soulEater) && spentSlot(hunter) ) {
-        options.push({ slug: "soul-eater", amplified: true, label: "Soul Eater (Amplified): also regain a spell slot" });
+        options.push({ slug: "soul-eater", amplified: true, label: "Soul Eater", hint: "also regain a spell slot" });
       }
     }
     if ( !options.length ) continue;
@@ -693,7 +686,7 @@ async function planPuppet(hunter, token, amplified) {
   };
   if ( !attacks.length ) return cannot("has no weapon attack to make.");
   const uuid = await choose("Fallen Puppet", `<p>What does ${name} attack with?</p>`, attacks.map(a => ({
-    value: a.uuid, label: escape(a.item.name), hint: `${reachOf(a)} ft`
+    value: a.uuid, label: a.item.name, img: a.item.img, hint: `${reachOf(a)} ft`
   })));
   if ( !uuid ) return null;
   const attack = attacks.find(a => a.uuid === uuid);
@@ -704,7 +697,7 @@ async function planPuppet(hunter, token, amplified) {
     .sort((a, b) => isEnemy(tokenFor(hunter), b) - isEnemy(tokenFor(hunter), a) || distanceBetween(token, a) - distanceBetween(token, b));
   if ( !victims.length ) return cannot("has nobody in reach to attack.");
   const id = await choose("Fallen Puppet", `<p>Who does ${name} attack?</p>`, victims.map(t => ({
-    value: t.id, label: escape(nameOf(t)), hint: `${Math.round(distanceBetween(token, t))} ft`
+    value: t.id, label: nameOf(t), img: t.document.texture.src, hint: `${Math.round(distanceBetween(token, t))} ft`
   })), { always: true });
   const victim = victims.find(t => t.id === id);
   return victim ? { attack: uuid, victim: victim.document.uuid, move, reach } : null;

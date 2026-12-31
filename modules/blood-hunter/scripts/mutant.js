@@ -14,7 +14,9 @@ const formulas = actor => actor.items.filter(i => i.system.identifier?.startsWit
   .sort((a, b) => a.name.localeCompare(b.name));
 const slugOf = item => item.system.identifier.slice("mutagen-".length);
 const mutagenItem = (actor, slug) => feature(actor, `mutagen-${slug}`);
-const nameFor = (actor, slug) => escape(mutagenItem(actor, slug)?.name ?? slug);
+const plainName = (actor, slug) => mutagenItem(actor, slug)?.name ?? slug;
+const nameFor = (actor, slug) => escape(plainName(actor, slug));
+const optionFor = (actor, slug) => ({ value: slug, label: plainName(actor, slug), img: mutagenItem(actor, slug)?.img });
 const active = actor => ownEffects(actor, "mutagen-boon");
 
 /** Mutagens not drunk yet: what was concocted, with "" for vials left to decide later. */
@@ -106,7 +108,7 @@ async function drink(actor) {
   if ( !left.length ) return ui.notifications.warn("You have no mutagens left. You concoct more when you finish a short or long rest.");
   const slugs = left.includes(OPEN) ? formulas(actor).map(slugOf) : [...new Set(left)];
   const options = slugs.filter(s => !active(actor).some(e => bhFlag(e, "mutagen") === s))
-    .map(s => ({ value: s, label: nameFor(actor, s), hint: left.includes(s) ? "concocted" : "" }));
+    .map(s => ({ ...optionFor(actor, s), hint: left.includes(s) ? "concocted" : "" }));
   if ( !options.length ) return ui.notifications.warn("Every mutagen you have is already affecting you.");
   const slug = await choose("Drink a Mutagen", "<p>Which mutagen do you drink?</p>", options, { always: true });
   if ( slug ) await useActivity(ownActivity(mutagenItem(actor, slug), "Consume"), { auto: {} });
@@ -126,7 +128,7 @@ afterUse(async ({ actor, activity }) => {
   else if ( activity.name === "Flush Mutagens" ) {
     const names = active(actor).map(e => nameFor(actor, bhFlag(e, "mutagen")));
     await deleteEffects(actor.effects.filter(e => bhFlag(e, "mutagen")));
-    await sayLine(actor, "Mutagencraft", names.length ? `${escape(actor.name)} flushes ${names.join(", ")}.` : "there was nothing to flush.");
+    await sayLine(actor, "Mutagencraft", names.length ? `${escape(actor.name)} flushes ${names.join(", ")}.` : "There was nothing to flush.");
   }
 });
 
@@ -144,8 +146,8 @@ afterUse(async ({ actor, activity }) => {
     const side = actor.effects.find(e => (bhFlag(e, "key") === "mutagen-side") && (bhFlag(e, "mutagen") === "nighteye"));
     if ( !side ) return ui.notifications.warn("Nighteye isn't affecting you.");
     await side.update({ disabled: !side.disabled });
-    await sayLine(actor, "Nighteye", side.disabled ? "out of direct sunlight, no penalty."
-      : "in direct sunlight: disadvantage on attack rolls and on sight-based Perception checks.");
+    await sayLine(actor, "Nighteye", side.disabled ? "Out of direct sunlight, no penalty."
+      : "In direct sunlight: disadvantage on attack rolls and on sight-based Perception checks.");
   }
 });
 
@@ -201,7 +203,7 @@ beforeUse(async (activity, { workflow }) => {
     return false;
   }
   const id = await choose("Strange Metabolism", "<p>Which side effect do you ignore for a minute?</p>", sides.map(e => ({
-    value: e.id, label: escape(e.name.replace(": Side Effect", "")), hint: escape(e.description.replace(/<[^>]*>/g, ""))
+    value: e.id, label: e.name.replace(": Side Effect", ""), hint: e.description.replace(/<[^>]*>/g, ""), img: e.img
   })));
   if ( !id ) return false;
   note(workflow, { side: id });
@@ -228,7 +230,7 @@ Hooks.on("deleteActiveEffect", guarded("Strange Metabolism ending", async (effec
   const side = effect.parent?.effects?.get(bhFlag(effect, "suspends"));
   if ( !side?.disabled ) return;
   await side.update({ disabled: false });
-  await sayLine(effect.parent, "Strange Metabolism", `the side effect of ${escape(side.name.replace(": Side Effect", ""))} is back.`);
+  await sayLine(effect.parent, "Strange Metabolism", `The side effect of ${escape(side.name.replace(": Side Effect", ""))} is back.`);
 }));
 
 /* -------------------------------------------- */
@@ -245,8 +247,8 @@ beforeUse(async (activity, { workflow }) => {
   }
   const others = formulas(actor).map(slugOf).filter(s => !now.includes(s));
   const picked = await pickMany("Exalted Mutation", "<p>Swap one mutagen for another.</p>", [
-    { name: "end", label: "End", options: now.map(s => ({ value: s, label: nameFor(actor, s) })) },
-    { name: "start", label: "Start", options: others.map(s => ({ value: s, label: nameFor(actor, s) })) }
+    { name: "end", label: "End", options: now.map(s => optionFor(actor, s)) },
+    { name: "start", label: "Start", options: others.map(s => optionFor(actor, s)) }
   ], { ok: "Swap" });
   if ( !picked?.end || !picked.start ) return false;
   note(workflow, { swap: picked });

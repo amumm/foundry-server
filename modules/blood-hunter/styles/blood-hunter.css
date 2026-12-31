@@ -1,42 +1,29 @@
-/* Questions the module asks. Long labels wrap, and several choices stack instead of squeezing into one row. */
-.blood-hunter-ask .form-footer {
-  flex-direction: column;
-}
-
-.blood-hunter-ask .form-footer button {
-  height: auto;
-  min-height: var(--button-size, 2rem);
-  white-space: normal;
-}
-
-.blood-hunter-ask .blood-hunter-grid {
-  display: grid;
-  grid-template-columns: repeat(2, 1fr);
-  gap: 0.25rem 1rem;
-  margin-block: 0.5rem;
-}
-
-/* Each bonus on an attack or damage roll is named, which makes the formula long. Midi-QOL keeps it on one line, where the
-   chat log cuts it off. */
-.midi-qol-attack-roll .dice-formula,
-.midi-qol-damage-roll .dice-formula {
-  white-space: normal;
-  word-break: normal;
-  overflow-wrap: anywhere;
-}
-
-/* An attack or its damage in chat: the total, and a line for everything that went into it. Colors blend with the text color,
-   so they work in the light and the dark theme. */
-.blood-hunter-roll {
+/* The look of the module's messages and questions. Colors blend with the text color, so they work in the light and the dark theme. */
+.blood-hunter-receipt,
+.blood-hunter-ask {
+  --blood-hunter-blood: #8a1717;
   --blood-hunter-accent: color-mix(in srgb, #c0282a 60%, currentColor);
   --blood-hunter-soft: color-mix(in srgb, currentColor 74%, transparent);
   --blood-hunter-line: color-mix(in srgb, currentColor 40%, transparent);
   --blood-hunter-wash: color-mix(in srgb, currentColor 8%, transparent);
-  padding: 0 0.25rem 0.375rem;
+  --blood-hunter-slab: var(--dnd5e-font-roboto-slab, "Roboto Slab", serif);
+  --blood-hunter-condensed: var(--dnd5e-font-roboto-condensed, "Roboto Condensed", sans-serif);
+}
+
+/* -------------------------------------------- */
+/*  Chat                                        */
+/* -------------------------------------------- */
+
+/* A total or a heading, and under it a line for everything that went into it. */
+.blood-hunter-receipt {
   white-space: normal;
   text-align: start;
   font-size: 0.875rem;
   line-height: 1.25;
+}
+
+.blood-hunter-roll {
+  padding: 0 0.25rem 0.375rem;
 }
 
 .midi-results .blood-hunter-roll .blood-hunter-head {
@@ -74,93 +61,96 @@
   outline: 2px solid var(--blood-hunter-accent);
 }
 
-.blood-hunter-roll .blood-hunter-title {
+.blood-hunter-receipt .blood-hunter-title {
   flex: 1;
-  font-family: var(--dnd5e-font-roboto-condensed, "Roboto Condensed", sans-serif);
+  font-family: var(--blood-hunter-condensed);
   font-weight: bold;
   letter-spacing: 0.06em;
   text-transform: uppercase;
 }
 
-.blood-hunter-roll .blood-hunter-unit {
+.blood-hunter-receipt .blood-hunter-unit {
   color: var(--blood-hunter-soft);
 }
 
-.blood-hunter-roll .blood-hunter-total {
-  font-family: var(--dnd5e-font-roboto-slab, "Roboto Slab", serif);
+.blood-hunter-receipt .blood-hunter-total {
+  font-family: var(--blood-hunter-slab);
   font-size: 1.75rem;
   font-weight: bold;
   line-height: 1;
 }
 
-.blood-hunter-roll .blood-hunter-badge {
+.blood-hunter-receipt .blood-hunter-badge {
   padding: 0.125rem 0.375rem;
   border-radius: 3px;
-  background: #8a1717;
+  background: var(--blood-hunter-blood);
   color: #fff8f0;
-  font-family: var(--dnd5e-font-roboto-condensed, "Roboto Condensed", sans-serif);
+  font-family: var(--blood-hunter-condensed);
   font-size: 0.8125rem;
   font-weight: bold;
   letter-spacing: 0.04em;
   text-transform: uppercase;
 }
 
-.blood-hunter-roll .blood-hunter-rows {
+.blood-hunter-receipt .blood-hunter-rows {
   display: flex;
   flex-direction: column;
   gap: 0.125rem;
 }
 
-.blood-hunter-roll .blood-hunter-rows[hidden] {
+.blood-hunter-receipt .blood-hunter-rows[hidden] {
   display: none;
 }
 
-.blood-hunter-roll .blood-hunter-row {
+.blood-hunter-receipt .blood-hunter-row {
   display: flex;
   align-items: center;
   gap: 0.375rem;
   min-height: 1.5rem;
 }
 
-.blood-hunter-roll .blood-hunter-row > i {
+.blood-hunter-receipt .blood-hunter-row > i {
   flex: none;
   font-size: 0.6875rem;
 }
 
-.blood-hunter-roll .blood-hunter-row:is(.ours, .tinted) {
+.blood-hunter-receipt .blood-hunter-row:is(.blood-hunter-ours, .tinted) {
   color: var(--blood-hunter-row-color, var(--blood-hunter-accent));
   font-weight: bold;
 }
 
-.blood-hunter-roll .tinted {
+.blood-hunter-receipt .tinted {
   --blood-hunter-row-color: color-mix(in srgb, var(--blood-hunter-tint) 45%, currentColor);
 }
 
-.blood-hunter-roll .blood-hunter-note {
+.blood-hunter-receipt .blood-hunter-note {
   color: var(--blood-hunter-soft);
   font-size: 0.75rem;
   font-weight: normal;
   white-space: nowrap;
 }
 
-.blood-hunter-roll .blood-hunter-leader {
+.blood-hunter-receipt .blood-hunter-leader {
   flex: 1;
   min-width: 0.75rem;
   margin-top: 0.5rem;
   border-bottom: 1px dotted var(--blood-hunter-line);
 }
 
-.blood-hunter-roll .blood-hunter-value {
+.blood-hunter-receipt .blood-hunter-value {
+  white-space: nowrap;
   font-weight: bold;
   font-variant-numeric: tabular-nums;
 }
 
-.blood-hunter-roll .blood-hunter-dice {
+.blood-hunter-receipt .blood-hunter-dice {
   display: flex;
   gap: 0.25rem;
 }
 
-.blood-hunter-roll .blood-hunter-die {
+.blood-hunter-receipt .blood-hunter-die {
+  --blood-hunter-outline: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 30 30'%3E%3Cpath d='M15 1.5 27 8.2V21.8L15 28.5 3 21.8V8.2Z' fill='none' stroke='%23000' stroke-width='1.6' stroke-linejoin='round'/%3E%3C/svg%3E");
+  position: relative;
   display: grid;
   place-items: center;
   width: 1.75rem;
@@ -170,36 +160,48 @@
   line-height: 1;
 }
 
-.blood-hunter-roll .blood-hunter-die > * {
-  grid-area: 1 / 1;
+.blood-hunter-receipt .blood-hunter-die::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: currentColor;
+  mask: var(--blood-hunter-outline) center / contain no-repeat;
 }
 
-.blood-hunter-roll .blood-hunter-die[data-faces="4"] > span {
-  margin-top: 0.4rem;
+.blood-hunter-receipt .blood-hunter-die[data-faces="4"] {
+  --blood-hunter-outline: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 30 30'%3E%3Cpath d='M15 3 28 26H2Z' fill='none' stroke='%23000' stroke-width='1.6' stroke-linejoin='round'/%3E%3C/svg%3E");
+  padding-top: 0.4rem;
 }
 
-.blood-hunter-roll .blood-hunter-die svg {
-  width: 100%;
-  height: 100%;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 1.6;
-  stroke-linejoin: round;
+.blood-hunter-receipt .blood-hunter-die[data-faces="6"] {
+  --blood-hunter-outline: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 30 30'%3E%3Cpath d='M4 4H26V26H4Z' fill='none' stroke='%23000' stroke-width='1.6' stroke-linejoin='round'/%3E%3C/svg%3E");
 }
 
-.blood-hunter-roll .blood-hunter-die.dropped {
+.blood-hunter-receipt .blood-hunter-die[data-faces="8"] {
+  --blood-hunter-outline: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 30 30'%3E%3Cpath d='M15 1.5 28 15 15 28.5 2 15Z' fill='none' stroke='%23000' stroke-width='1.6' stroke-linejoin='round'/%3E%3C/svg%3E");
+}
+
+.blood-hunter-receipt .blood-hunter-die[data-faces="10"] {
+  --blood-hunter-outline: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 30 30'%3E%3Cpath d='M15 1.5 28 12 28 17 15 28.5 2 17 2 12Z' fill='none' stroke='%23000' stroke-width='1.6' stroke-linejoin='round'/%3E%3C/svg%3E");
+}
+
+.blood-hunter-receipt .blood-hunter-die[data-faces="12"] {
+  --blood-hunter-outline: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 30 30'%3E%3Cpath d='M15 1.5 28 11 23 27H7L2 11Z' fill='none' stroke='%23000' stroke-width='1.6' stroke-linejoin='round'/%3E%3C/svg%3E");
+}
+
+.blood-hunter-receipt .blood-hunter-die.blood-hunter-dropped {
   opacity: 0.5;
   text-decoration: line-through;
 }
 
-.blood-hunter-roll .blood-hunter-types {
+.blood-hunter-receipt .blood-hunter-types {
   display: flex;
   flex-wrap: wrap;
   gap: 0.375rem;
   margin-top: 0.375rem;
 }
 
-.blood-hunter-roll .blood-hunter-type {
+.blood-hunter-receipt .blood-hunter-type {
   display: flex;
   flex: 1;
   justify-content: space-between;
@@ -209,8 +211,199 @@
   background: var(--blood-hunter-wash);
 }
 
-.blood-hunter-roll .blood-hunter-type.tinted {
+.blood-hunter-receipt .blood-hunter-type.tinted {
   background: color-mix(in srgb, var(--blood-hunter-tint) 16%, transparent);
   color: var(--blood-hunter-row-color);
   font-weight: bold;
+}
+
+/* What something was before it changed */
+.blood-hunter-receipt .blood-hunter-was {
+  color: var(--blood-hunter-soft);
+  font-weight: normal;
+}
+
+.blood-hunter-receipt .blood-hunter-detail {
+  margin: -0.125rem 0 0.25rem;
+  padding-inline-start: 1rem;
+  color: var(--blood-hunter-soft);
+  font-size: 0.8125rem;
+}
+
+/* The module's own messages */
+.blood-hunter-card {
+  display: flex;
+  flex-direction: column;
+  gap: 0.375rem;
+}
+
+.blood-hunter-card p {
+  margin: 0;
+}
+
+.blood-hunter-card .blood-hunter-banner {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.blood-hunter-card .blood-hunter-banner:not(:last-child) {
+  padding-bottom: 0.375rem;
+  border-bottom: 1px solid color-mix(in srgb, var(--blood-hunter-accent) 45%, transparent);
+}
+
+.blood-hunter-card .blood-hunter-banner > :is(.blood-hunter-picture, .blood-hunter-crest) {
+  align-self: flex-start;
+}
+
+.blood-hunter-card .blood-hunter-words {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 0.125rem;
+  min-width: 0;
+}
+
+.blood-hunter-card .blood-hunter-name {
+  font-family: var(--blood-hunter-slab);
+  font-size: 1rem;
+  line-height: 1.15;
+}
+
+.blood-hunter-card .blood-hunter-subtitle {
+  color: var(--blood-hunter-soft);
+  font-size: 0.8125rem;
+}
+
+.blood-hunter-card .blood-hunter-total {
+  color: var(--blood-hunter-accent);
+}
+
+.blood-hunter-card .blood-hunter-remark {
+  color: var(--blood-hunter-soft);
+  font-size: 0.8125rem;
+}
+
+.blood-hunter-card .blood-hunter-body {
+  display: flex;
+  flex-direction: column;
+  gap: 0.375rem;
+}
+
+.blood-hunter-card .blood-hunter-body ul {
+  margin: 0;
+}
+
+/* A feature's or a creature's picture, or a drop of blood when there is none */
+.blood-hunter-picture,
+.blood-hunter-crest {
+  flex: none;
+  width: 2rem;
+  height: 2rem;
+  border: 1px solid var(--blood-hunter-blood);
+  border-radius: 3px;
+}
+
+.blood-hunter-picture {
+  object-fit: cover;
+  object-position: top;
+}
+
+.blood-hunter-crest {
+  display: grid;
+  place-items: center;
+  background: var(--blood-hunter-blood);
+  color: #fff8f0;
+}
+
+/* -------------------------------------------- */
+/*  Questions                                   */
+/* -------------------------------------------- */
+
+.blood-hunter-ask .window-header .window-icon {
+  color: var(--blood-hunter-accent);
+}
+
+.blood-hunter-ask .window-title {
+  font-family: var(--blood-hunter-slab);
+}
+
+.blood-hunter-ask .dialog-content > p {
+  margin: 0;
+}
+
+/* Several choices stack instead of squeezing into one row, and long labels wrap */
+.blood-hunter-ask .form-footer:has(> :nth-child(3), > .blood-hunter-choice) {
+  flex-direction: column;
+  align-items: stretch;
+}
+
+.blood-hunter-ask .form-footer button {
+  height: auto;
+  min-height: 2.25rem;
+  white-space: normal;
+}
+
+.blood-hunter-ask .form-footer:has(> .blood-hunter-choice) button {
+  justify-content: flex-start;
+  gap: 0.5rem;
+  padding: 0.25rem 0.5rem;
+  text-align: start;
+}
+
+.blood-hunter-choice .blood-hunter-label {
+  flex: 1;
+  font-weight: bold;
+}
+
+.blood-hunter-choice .blood-hunter-hint {
+  max-width: 55%;
+  opacity: 0.85;
+  font-size: 0.8125rem;
+  text-align: end;
+}
+
+/* What speaks against going ahead */
+.blood-hunter-ask .dialog-content > ul {
+  display: flex;
+  flex-direction: column;
+  gap: 0.375rem;
+  margin: 0;
+  padding: 0.5rem 0.75rem;
+  border-inline-start: 3px solid var(--blood-hunter-accent);
+  background: var(--blood-hunter-wash);
+  list-style: none;
+}
+
+.blood-hunter-ask :is(legend, .form-group > label) {
+  font-family: var(--blood-hunter-condensed);
+  font-weight: bold;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.blood-hunter-ask .blood-hunter-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 0.25rem 0.75rem;
+}
+
+.blood-hunter-ask .blood-hunter-tick {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-height: 2rem;
+}
+
+/* -------------------------------------------- */
+/*  Midi-QOL                                    */
+/* -------------------------------------------- */
+
+/* Each bonus on an attack or damage roll is named, which makes the formula long. Midi-QOL keeps it on one line, where the
+   chat log cuts it off. */
+.midi-qol-attack-roll .dice-formula,
+.midi-qol-damage-roll .dice-formula {
+  white-space: normal;
+  word-break: normal;
+  overflow-wrap: anywhere;
 }
