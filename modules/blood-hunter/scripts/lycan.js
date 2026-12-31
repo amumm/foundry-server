@@ -127,7 +127,7 @@ Hooks.on("updateActiveEffect", (effect, changes, options, userId) => {
 async function onHybridChange(actor, transformed) {
   const before = hybridSnapshots.get(actor.uuid) ?? {};
   hybridSnapshots.delete(actor.uuid);
-  await setStrikeRite(actor, transformed);
+  await setStrikeRite(actor, transformed).catch(err => report("Pausing a rite on unarmed strikes failed", err));
   const swapped = await applyHybridArt(actor, transformed ? "hybrid" : "normal");
   await postHybridSummary(actor, transformed, before, snapshot(actor), swapped);
 }
@@ -197,7 +197,7 @@ async function swapArt(actor, form) {
   await actor.update(update);
   if ( tokenSrc ) {
     for ( const token of tokensOf(actor) ) {
-      if ( token.isOwner && (token.texture.src !== tokenSrc) ) await token.update({ "texture.src": tokenSrc });
+      if ( token.isOwner && (token._source.texture.src !== tokenSrc) ) await token.update({ "texture.src": tokenSrc });
     }
   }
   return true;

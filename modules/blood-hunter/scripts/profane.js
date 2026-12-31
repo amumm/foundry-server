@@ -6,7 +6,7 @@ import {
   escape, feature, guarded, hasActiveRite, hasFeature, heal, hemocraft, isBH, isCondition, isEnemy, midiConfig, nameOf, ownActivity, ownEffects, pause, pickCreatures,
   pickTarget, reactionTimeout, remote, riteOn, sceneTokens, setting, struck, targets, tokenFor, turnKey, useActivity
 } from "./core.js";
-import { canReact, maledictLeft, onCursed } from "./curses.js";
+import { canReact, maledictSpent, onCursed } from "./curses.js";
 import { rollHemocraftDie } from "./dice.js";
 import { applyEffect, hasEffect } from "./effects.js";
 import { hurtBy } from "./brand.js";
@@ -19,13 +19,17 @@ const alive = token => (token.actor?.system.attributes?.hp?.value ?? 0) > 0;
 /* -------------------------------------------- */
 
 beforeUse(async activity => {
-  if ( !isBH(activity.actor) || !bhFlag(activity, "needsRite") || hasActiveRite(activity.actor) ) return;
-  ui.notifications.warn(`${activity.name} needs an active crimson rite.`);
-  return false;
+  if ( !isBH(activity.actor) || !bhFlag(activity, "needsRite") ) return;
+  if ( !hasActiveRite(activity.actor) ) {
+    ui.notifications.warn(`${activity.name} needs an active crimson rite.`);
+    return false;
+  }
+  const { id } = feature(activity.actor, "blood-maledict") ?? {};
+  if ( activity.consumption.targets.some(t => ["blood-maledict", id].includes(t.target)) && maledictSpent(activity.actor) ) return false;
 });
 
 beforeUse(async ({ actor, name }) => {
-  if ( !isBH(actor) || (name !== "Genie's Flight") || !hasEffect(actor, "genie-flight") || (maledictLeft(actor) <= 0) ) return;
+  if ( !isBH(actor) || (name !== "Genie's Flight") || !hasEffect(actor, "genie-flight") ) return;
   return confirm(name, "<p>You are already flying. Spend another use to start the time over?</p>");
 });
 

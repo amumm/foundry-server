@@ -167,6 +167,8 @@ export async function damageBonus({ actor, item, workflow }) {
   // The label goes in the formula as well, because that is what the chat card shows
   const add = (formula, flavor, type, options = {}) => rolls.push(new CONFIG.Dice.DamageRoll(`${formula}[${flavor}]`, {}, {
     type: type ?? workflow.damageRolls?.[0]?.options?.type,
+    // Magical or silvered, as the weapon is
+    properties: [...(workflow.damageRolls?.[0]?.options?.properties ?? [])],
     flavor,
     isCritical: !!workflow.isCritical,
     critical: {

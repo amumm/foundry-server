@@ -171,14 +171,25 @@ export const afterUse = (fn, { last = false } = {}) => (last ? afterAll : after)
 Hooks.on("midi-qol.preTargeting", async ({ activity, token, config, dialog }) => {
   for ( const fn of before ) {
     try {
-      if ( (await fn(activity, { token, workflow: config.workflow, config, dialog })) === false ) return false;
+      if ( (await fn(activity, { token, workflow: config.workflow, config, dialog })) === false ) {
+        borrowed.delete(config.workflow);
+        return false;
+      }
     } catch(err) {
       report("A check before use failed", err);
     }
   }
 });
 
+Hooks.on("midi-qol.preAbort", workflow => returnTargets(workflow));
+// The system asked what to spend. There is no word from Midi-QOL when that is called off, but no card appears either
+Hooks.on("closeActivityUsageDialog", async () => {
+  await pause(500);
+  for ( const workflow of [...borrowed.keys()] ) if ( !workflow.itemCardUuid ) returnTargets(workflow);
+});
+
 Hooks.on("midi-qol.RollComplete", async workflow => {
+  returnTargets(workflow);
   for ( const fn of after ) {
     try {
       await fn(workflow);
@@ -233,21 +244,33 @@ export function sees(a, b) {
 export const isEnemy = (a, b) => ((a?.document?.disposition ?? 0) * (b?.document?.disposition ?? 0)) < 0
   || ((a?.document?.disposition ?? 0) !== (b?.document?.disposition ?? 0));
 
-/** Point this user's targets at the given tokens. */
-export function setTargets(tokens) {
-  canvas.tokens?.setTargets?.(tokens.map(t => t.id), { mode: "replace" });
-}
+/** Whether two creatures are on opposite sides, which a neutral one is with nobody. */
+const isHostile = (a, b) => ((a?.document?.disposition ?? 0) * (b?.document?.disposition ?? 0)) < 0;
 
-/** Use these tokens as the targets of the use that is starting. */
+/** What the user had targeted before a use was aimed elsewhere, by workflow. */
+const borrowed = new Map();
+
+/** Use these tokens as the targets of the use that is starting. The user's own targets come back once it is over. */
 export function aim(config, tokens) {
   config.midiOptions ??= {};
   config.midiOptions.targetsToUse = new Set(tokens);
-  setTargets(tokens);
+  if ( config.workflow ) borrowed.set(config.workflow, { before: targets(), used: tokens });
+}
+
+/** Midi-QOL points the user's targets at whoever a use is aimed at and leaves them there, where the next attack would go. */
+function returnTargets(workflow) {
+  const lent = borrowed.get(workflow);
+  if ( !lent ) return;
+  borrowed.delete(workflow);
+  const now = targets();
+  // Someone else is targeted by now, or nobody
+  if ( !now.length || !now.every(t => lent.used.includes(t)) ) return;
+  canvas.tokens.setTargets(lent.before.filter(t => canvas.tokens.get(t.id)).map(t => t.id), { mode: "replace" });
 }
 
 /**
- * The one creature something is used on: the current target, or a pick from the creatures in range. The target can be left over
- * from an attack, so one that doesn't suit the use is asked about instead.
+ * The one creature something is used on: the current target, or a pick from the creatures in range. Targets can be left over
+ * from an attack or a spell, so several, or one that doesn't suit the use, only move to the front of the list.
  * @param {Token} token               Who is using it.
  * @param {object} config             The usage that is starting.
  * @param {object} options
@@ -259,16 +282,18 @@ export function aim(config, tokens) {
  */
 export async function pickTarget(token, config, { title, question, range = Infinity, friendly = false, need = null }) {
   const aimed = [...(config.midiOptions?.targetsToUse?.size ? config.midiOptions.targetsToUse : targets())];
-  const rank = t => Number(isEnemy(token, t) === friendly);
   const why = t => need?.(t.actor) ?? "";
-  const around = () => sceneTokens()
-    .filter(t => (friendly || (t !== token)) && !t.document.hidden && (distanceBetween(token, t) <= range) && sees(token, t))
-    .sort((a, b) => (Number(!why(a)) - Number(!why(b))) || (rank(a) - rank(b)) || (distanceBetween(token, a) - distanceBetween(token, b)));
+  const around = sceneTokens()
+    .filter(t => (friendly || (t !== token)) && !t.document.hidden && (distanceBetween(token, t) <= range) && sees(token, t));
   if ( aimed.length === 1 ) {
-    const suits = need ? (why(aimed[0]) || !around().some(why)) : !(friendly && isEnemy(token, aimed[0]));
-    if ( suits ) return aimed[0];
+    const [only] = aimed;
+    if ( (friendly ? !isHostile(token, only) : isEnemy(token, only)) && (!need || why(only) || !around.some(why)) ) return only;
   }
-  const nearby = (aimed.length > 1) ? aimed : around();
+  const order = [t => !why(t), t => isEnemy(token, t) === friendly, t => !aimed.includes(t), t => distanceBetween(token, t)];
+  const nearby = [...new Set([...around, ...aimed])].sort((a, b) => {
+    for ( const by of order ) if ( by(a) !== by(b) ) return by(a) - by(b);
+    return 0;
+  });
   if ( !nearby.length ) {
     ui.notifications.warn(`Target the creature first.${Number.isFinite(range) ? ` There is nobody you can see within ${range} feet.` : ""}`);
     return null;

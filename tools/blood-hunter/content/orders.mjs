@@ -602,7 +602,7 @@ const PATRONS = [
     automation: "you're asked when necrotic damage is about to be dealt to you.",
     activities: [utilityActivity("patron-undead:halve", {
       name: "Halve Necrotic Damage", activation: "reaction", activationCondition: "You take necrotic damage while a crimson rite is active",
-      target: targetSelf(), ...onHunter({ needsRite: true })
+      target: targetSelf(), ...onHunter({ needsRite: true, ownPrompt: true })
     })],
     effects: [effect("patron-undead:ward", {
       name: "Rite Focus: Deathly Ward", img: "icons/magic/death/skull-energy-light-purple.webp", key: "undead-ward",

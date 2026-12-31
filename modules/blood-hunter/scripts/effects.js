@@ -261,9 +261,12 @@ Hooks.on("updateWorldTime", guarded("Time passing", async () => {
   await endAll(e => bhFlag(e, "key") && (e.duration?.type === "seconds") && (e.duration.remaining <= 0));
 }));
 
+/** End what doesn't outlast a rest. */
+export const endAtRest = actor => deleteEffects(actor.effects.filter(e => bhFlag(e, "endsOnRest") || bhFlag(e, "expiry") || bhFlag(e, "fades")));
+
+// A blood hunter's own rites come first, so rites.js calls it for them
 Hooks.on("dnd5e.restCompleted", guarded("Ending effects on a rest", async actor => {
-  if ( !actor.isOwner ) return;
-  await deleteEffects(actor.effects.filter(e => bhFlag(e, "endsOnRest") || bhFlag(e, "expiry") || bhFlag(e, "fades")));
+  if ( actor.isOwner && !isBH(actor) ) await endAtRest(actor);
 }));
 
 export { MODES };

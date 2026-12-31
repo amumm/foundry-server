@@ -12,7 +12,14 @@ import { rollHemocraftDie, sanguineReroll } from "./dice.js";
 
 const RANGE = 30;
 const curseItem = (hunter, slug) => feature(hunter, `curse-${slug}`);
-export const maledictLeft = hunter => feature(hunter, "blood-maledict")?.system.uses?.value ?? 0;
+const maledictLeft = hunter => feature(hunter, "blood-maledict")?.system.uses?.value ?? 0;
+
+/** Tells the player when they have no use of Blood Maledict to spend. */
+export function maledictSpent(hunter) {
+  if ( maledictLeft(hunter) > 0 ) return false;
+  ui.notifications.warn("You have no uses of Blood Maledict left. They come back when you finish a short or long rest.");
+  return true;
+}
 const actorOf = token => token?.actor;
 const signed = n => (n >= 0 ? `+${n}` : `${n}`);
 
@@ -179,10 +186,7 @@ beforeUse(async (activity, { token, config, workflow }) => {
   const hunter = activity.actor;
   if ( !slug || !isBH(hunter) || autoUse(config) ) return;
   const amplified = bhFlag(activity, "amplified");
-  if ( maledictLeft(hunter) <= 0 ) {
-    ui.notifications.warn("You have no uses of Blood Maledict left. They come back when you finish a short or long rest.");
-    return false;
-  }
+  if ( maledictSpent(hunter) ) return false;
   if ( slug === "soul-eater" ) {
     if ( !amplified ) return;
     if ( !canAmplifySoulEater(activity.item) ) {
@@ -207,7 +211,6 @@ beforeUse(async (activity, { token, config, workflow }) => {
   if ( token && (distance > RANGE) ) problems.push(`${name} is ${distance} feet away and curses reach ${RANGE} feet.`);
   const obstacle = OBSTACLES[slug]?.(target.actor, amplified);
   if ( obstacle ) problems.push(`${name} ${obstacle}`);
-  if ( !AIMS[slug] && token && !isEnemy(token, target) ) problems.push(`${name} is on your side.`);
   if ( !amplified && replaces(slug).length && EFFECTS[slug].amplified.some(key => hasEffect(target.actor, key, hunter)) ) {
     problems.push(`${name} is already under your amplified curse, which does more than this one.`);
   }
@@ -241,8 +244,8 @@ beforeUse(async (activity, { token, config, workflow }) => {
 });
 
 /**
- * Howl at every enemy in range who can hear it, unless the player already chose targets. Asks about neutral bystanders, and when
- * just one of several enemies is targeted, as that is usually whoever was attacked last.
+ * Howl at every enemy in range who can hear it. Asks when there are neutral bystanders, or when only some of the enemies are
+ * targeted: those can be the player's choice or left over from an attack, and one alone is usually whoever was attacked last.
  */
 async function aimHowl(hunter, token, config, amplified) {
   const reach = amplified ? 60 : RANGE;
@@ -253,10 +256,10 @@ async function aimHowl(hunter, token, config, amplified) {
   const around = sceneTokens().filter(t => isEnemy(token, t) && !t.document.hidden && inReach(t));
   let heard = chosen.length ? chosen.filter(inReach) : around;
   const isNeutral = t => t.document.disposition === CONST.TOKEN_DISPOSITIONS.NEUTRAL;
-  const leftOver = (chosen.length === 1) && around.some(t => t !== chosen[0]);
-  if ( leftOver || (!chosen.length && around.some(isNeutral)) ) {
+  const missed = around.filter(t => !chosen.includes(t) && !isNeutral(t));
+  if ( chosen.length ? missed.length : around.some(isNeutral) ) {
     heard = await pickCreatures("Blood Curse of the Howl", "Who has to save against the howl?", [...new Set([...heard, ...around])], {
-      ok: "Howl", ticked: t => isEnemy(token, t) && (chosen.includes(t) || !isNeutral(t))
+      ok: "Howl", ticked: t => chosen.includes(t) || ((chosen.length < 2) && !isNeutral(t))
     });
     if ( !heard?.length ) return false;
   }
@@ -435,6 +438,10 @@ async function expose(hunter, item, token, types, amplified) {
   const changes = types.flatMap(t => (amplified
     ? [["system.traits.di.value", MODES.ADD, `-${t}`, 90], ["system.traits.dr.value", MODES.ADD, t, 90]]
     : [["system.traits.dr.value", MODES.ADD, `-${t}`, 100]]));
+  // Weapons that got through the immunity, such as magical or silvered ones, get through the resistance too
+  if ( amplified && types.some(t => PHYSICAL.includes(t)) ) {
+    for ( const property of token.actor.system.traits.di.bypasses ?? [] ) changes.push(["system.traits.dr.bypasses", MODES.ADD, property, 90]);
+  }
   await applyEffect(hunter, item, amplified ? "curse-exposure-amplified" : "curse-exposure", token.actor, {
     changes, flags: { types }, name: amplified ? `Exposure (${labels} immunity)` : `Exposure (${labels})`
   });

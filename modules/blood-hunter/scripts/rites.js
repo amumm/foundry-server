@@ -6,6 +6,7 @@ import {
   hasFeature, isBH, lastingUuid, note, ownEffects, report, riteOn, riteWeapons, sayLine, tokensOf, useActivity
 } from "./core.js";
 import { isHybrid } from "./data.js";
+import { endAtRest } from "./effects.js";
 
 const isRite = item => item?.system?.identifier?.startsWith("rite-");
 const PREDATORY = "ly-predatory-strikes";
@@ -130,6 +131,7 @@ Hooks.on("dnd5e.restCompleted", guarded("Ending rites on a rest", async actor =>
   if ( !isBH(actor) || !actor.isOwner ) return;
   await clearRites(actor);
   await endDawn(actor);
+  await endAtRest(actor);
 }));
 
 /* -------------------------------------------- */
@@ -143,7 +145,7 @@ const isBurning = (actor, uuid) => actor.items.some(i => i.effects.some(e => e.u
 
 async function lightToken(token) {
   if ( !token?.isOwner || token.getFlag(MODULE_ID, LIGHT_KEY) ) return;
-  const now = token.light.toObject();
+  const now = foundry.utils.deepClone(token._source.light);
   if ( now.bright >= 20 ) return;
   await token.update({
     light: { ...now, bright: 20, dim: Math.max(20, now.dim), color: now.color ?? "#ffe8a3", alpha: 0.3 },
