@@ -1,14 +1,15 @@
 import { itemId, makeId, ref, srdItem, stats, html, link } from "../lib/helpers.mjs";
 
-const CURSE_CHOICE_LEVELS = [1, 6, 10, 14, 18];
+const LEARN_AND_SWAP = { count: 1, replacement: true };
+const CURSE_CHOICES = { 1: 1, 6: LEARN_AND_SWAP, 10: LEARN_AND_SWAP, 14: LEARN_AND_SWAP, 18: LEARN_AND_SWAP };
 const CURSE_POOL = [
   "curse-anxious", "curse-binding", "curse-bloated-agony", "curse-exposure", "curse-eyeless",
   "curse-fallen-puppet", "curse-marked", "curse-muddled-mind"
 ];
-const RITE_LEVELS = [2, 7, 14];
+const RITE_CHOICES = { 2: 1, 7: 1, 14: 1 };
+const HEMOCRAFT_POOL = ["hemocraft-intelligence", "variant-hemocraft-wisdom"];
 const RITE_POOL = ["rite-flame", "rite-frozen", "rite-storm", "rite-dead", "rite-oracle", "rite-roar"];
 const FS_POOL = ["fs-archery", "fs-dueling", "fs-great-weapon-fighting", "fs-two-weapon-fighting"];
-const ORDER_POOL = ["order-ghostslayer", "order-lycan", "order-mutant", "order-profane-soul"];
 
 function itemUuid(slug) {
   return { uuid: ref(slug), optional: false };
@@ -29,20 +30,31 @@ function itemGrant(level, title, slugs) {
   };
 }
 
-function itemChoice(level, title, pool, { count = 1, subtype, featLevel = null } = {}) {
+/**
+ * A choice made at one or more levels. Keeping every level in one advancement is what lets a player swap an earlier
+ * pick when they learn a new one.
+ * @param {string} title
+ * @param {string[]} pool
+ * @param {Record<number, number | {count: number, replacement: boolean}>} levels
+ */
+function itemChoice(title, pool, levels, { subtype = "", hint = "" } = {}) {
+  const choices = Object.fromEntries(Object.entries(levels).map(([level, c]) => [
+    level, typeof c === "number" ? { count: c, replacement: false } : c
+  ]));
+  const first = Number(Object.keys(levels)[0]);
   return {
-    _id: makeId(`bh-choice-${level}-${title}`),
+    _id: makeId(`bh-choice-${first}-${title}`),
     type: "ItemChoice",
     configuration: {
-      choices: { [level]: { count, replacement: true } },
+      choices,
       allowDrops: false,
       type: "feat",
       pool: pool.map(itemUuid),
-      restriction: { type: "feat", subtype, level: featLevel }
+      restriction: { type: "feat", subtype, level: null }
     },
     value: { added: {}, replaced: {} },
-    level,
-    title
+    title,
+    hint
   };
 }
 
@@ -72,7 +84,7 @@ export default function classDocs() {
   const advancement = [
     { _id: makeId("bh-hp"), type: "HitPoints", configuration: {}, value: {}, title: "Hit Points", icon: "systems/dnd5e/icons/svg/hit-points.svg" },
     {
-      _id: makeId("bh-armor"), type: "Trait", level: 1, classRestriction: "primary", title: "",
+      _id: makeId("bh-armor"), type: "Trait", level: 1, title: "",
       configuration: { mode: "default", allowReplacements: false, grants: ["armor:lgt", "armor:med", "armor:shl"], choices: [] },
       value: { chosen: [] }
     },
@@ -88,7 +100,7 @@ export default function classDocs() {
     },
     {
       _id: makeId("bh-tools"), type: "Trait", level: 1, title: "",
-      configuration: { mode: "default", allowReplacements: false, grants: ["tool:alchemist"], choices: [] },
+      configuration: { mode: "default", allowReplacements: false, grants: ["tool:art:alchemist"], choices: [] },
       value: { chosen: [] }
     },
     {
@@ -115,10 +127,13 @@ export default function classDocs() {
     scaleValue("rites-known", "Crimson Rites Known", "number", { 2: { value: 1 }, 7: { value: 2 }, 14: { value: 3 } }),
     scaleValue("brand-mult", "Brand Damage Multiplier", "number", { 1: { value: 1 }, 13: { value: 2 } }),
     itemGrant(1, "Features", ["hunters-bane", "blood-maledict"]),
-    ...CURSE_CHOICE_LEVELS.map(l => itemChoice(l, "Blood Curse", CURSE_POOL, { subtype: "bloodCurse" })),
+    itemChoice("Hemocraft Ability", HEMOCRAFT_POOL, { 1: 1 }, {
+      hint: "The ability behind your save DC and every hemocraft feature."
+    }),
+    itemChoice("Blood Curse", CURSE_POOL, CURSE_CHOICES, { subtype: "bloodCurse" }),
     itemGrant(2, "Features", ["crimson-rite"]),
-    itemChoice(2, "Fighting Style", FS_POOL, { subtype: "fightingStyle" }),
-    ...RITE_LEVELS.map(l => itemChoice(l, "Crimson Rite", RITE_POOL, { subtype: "crimsonRite", featLevel: l >= 14 ? 14 : null })),
+    itemChoice("Fighting Style", FS_POOL, { 2: 1 }, { subtype: "fightingStyle" }),
+    itemChoice("Crimson Rite", RITE_POOL, RITE_CHOICES, { subtype: "crimsonRite" }),
     {
       _id: makeId("bh-subclass"), type: "Subclass", configuration: {}, value: {},
       level: 3, title: "Blood Hunter Order"
@@ -161,7 +176,11 @@ export default function classDocs() {
           <strong>Saving Throws:</strong> Dexterity, Intelligence<br />
           <strong>Skills:</strong> Choose three from Acrobatics, Arcana, Athletics, History, Insight, Investigation, Religion, and Survival</p>
 
-          <p>See ${link("variant-hemocraft-wisdom", "Variant Hemocraft (Wisdom)")} to use Wisdom instead of Intelligence.</p>
+          <p><strong>Hemocraft ability:</strong> at 1st level you choose
+          ${link("hemocraft-intelligence", "Intelligence")} or ${link("variant-hemocraft-wisdom", "Wisdom")}. It sets your
+          hemocraft save DC and every feature that uses your Hemocraft modifier.</p>
+
+          <p><strong>Multiclassing:</strong> you need Strength or Dexterity 13, and Intelligence 13.</p>
         `),
         chat: ""
       },
@@ -171,7 +190,7 @@ export default function classDocs() {
       hitDice: "d10",
       hitDiceUsed: 0,
       spellcasting: { progression: "none", ability: "", preparation: {} },
-      primaryAbility: { value: [] },
+      primaryAbility: { value: ["str", "dex", "int"], all: false },
       advancement,
       startingEquipment: [
         { type: "OR", _id: orWeapons, group: "", sort: 100000, requiresProficiency: false },

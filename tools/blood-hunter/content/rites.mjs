@@ -1,10 +1,8 @@
-import {
-  HEMO_DIE, MODES, activity, effect, feat, html, hpCost, merge, targetSelf
-} from "../lib/helpers.mjs";
+import { HEMO_DIE, MODES, activity, effect, feat, html, hpCost, targetNone } from "../lib/helpers.mjs";
 
 const { ADD, OVERRIDE } = MODES;
 
-function riteFeat(slug, { name, img, damageType, titleSuffix, requirements = "Blood Hunter 2", description }) {
+function riteFeat(slug, { name, img, damageType, requirements = "Blood Hunter 2", level = null, description }) {
   const ench = effect(`rite-${slug}:enchant`, {
     name: `${name} (Enchantment)`,
     img,
@@ -17,8 +15,8 @@ function riteFeat(slug, { name, img, damageType, titleSuffix, requirements = "Bl
     },
     changes: [
       ["system.properties", ADD, "mgc"],
-      ["system.damage.parts", ADD, `[[\"${HEMO_DIE}\",\"${damageType}\"]]`],
-      ["name", OVERRIDE, `{} (${titleSuffix})`]
+      ["system.damage.parts", ADD, `[["${HEMO_DIE}","${damageType}"]]`],
+      ["name", OVERRIDE, `{} (${name})`]
     ]
   });
 
@@ -26,11 +24,11 @@ function riteFeat(slug, { name, img, damageType, titleSuffix, requirements = "Bl
     name: "Activate Rite",
     activation: "bonus",
     consume: [hpCost()],
-    target: targetSelf(),
+    target: targetNone(),
     extra: {
-      enchant: { identifier: "" },
-      restrictions: { type: "weapon", allowMagical: false, categories: [], properties: [] },
-      effects: [{ _id: ench._id, riders: { effect: [], item: [] } }]
+      enchant: { self: false },
+      restrictions: { type: "weapon", allowMagical: true, categories: [], properties: [] },
+      effects: [{ _id: ench._id, level: { min: null, max: null }, riders: { activity: [], effect: [], item: [] } }]
     }
   });
 
@@ -39,68 +37,39 @@ function riteFeat(slug, { name, img, damageType, titleSuffix, requirements = "Bl
     img,
     subtype: "crimsonRite",
     requirements,
+    level,
     description: html(`${description}
 
-      <p><em>Automation:</em> activating the rite rolls your hemocraft die publicly in chat and subtracts that many
-      hit points.</p>`),
+      <p><em>Automation:</em> <strong>Activate Rite</strong> rolls your hemocraft die, takes it from your hit points
+      and puts the rite on the weapon you're holding (you pick one if you hold more). It ends when you rest, or when you
+      use <strong>End a Rite</strong> on your Crimson Rite feature.</p>`),
     activities: [act],
     effects: [ench]
   });
 }
 
 export default function riteDocs() {
-  const docs = [
-    riteFeat("flame", {
-      name: "Rite of the Flame",
-      img: "icons/magic/fire/dagger-rune-enchant-blue-gray.webp",
-      damageType: "fire",
-      titleSuffix: "Rite of the Flame",
-      description: `The extra damage dealt by your rite is fire damage.`
-    }),
-    riteFeat("frozen", {
-      name: "Rite of the Frozen",
-      img: "icons/magic/water/snowflake-ice-blue.webp",
-      damageType: "cold",
-      titleSuffix: "Rite of the Frozen",
-      description: `The extra damage dealt by your rite is cold damage.`
-    }),
-    riteFeat("storm", {
-      name: "Rite of the Storm",
-      img: "icons/magic/lightning/bolt-strike-blue.webp",
-      damageType: "lightning",
-      titleSuffix: "Rite of the Storm",
-      description: `The extra damage dealt by your rite is lightning damage.`
-    }),
-    riteFeat("dead", {
-      name: "Rite of the Dead",
-      img: "icons/magic/death/skull-flames-white-blue.webp",
-      damageType: "necrotic",
-      titleSuffix: "Rite of the Dead",
-      requirements: "Blood Hunter 14",
-      description: `<em>Prerequisite: 14th level.</em> The extra damage dealt by your rite is necrotic damage.`
-    }),
-    riteFeat("oracle", {
-      name: "Rite of the Oracle",
-      img: "icons/magic/perception/third-eye-blue-red.webp",
-      damageType: "psychic",
-      titleSuffix: "Rite of the Oracle",
-      requirements: "Blood Hunter 14",
-      description: `<em>Prerequisite: 14th level.</em> The extra damage dealt by your rite is psychic damage.`
-    }),
-    riteFeat("roar", {
-      name: "Rite of the Roar",
-      img: "icons/magic/sonic/explosion-shock-sound-wave.webp",
-      damageType: "thunder",
-      titleSuffix: "Rite of the Roar",
-      requirements: "Blood Hunter 14",
-      description: `<em>Prerequisite: 14th level.</em> The extra damage dealt by your rite is thunder damage.`
-    }),
+  const primal = (slug, name, img, damageType) => riteFeat(slug, {
+    name, img, damageType, description: `The extra damage dealt by your rite is ${damageType} damage.`
+  });
+  const esoteric = (slug, name, img, damageType) => riteFeat(slug, {
+    name, img, damageType, level: 14, requirements: "Blood Hunter 14",
+    description: `<em>Prerequisite: 14th level.</em> The extra damage dealt by your rite is ${damageType} damage.`
+  });
+
+  return [["Crimson Rites", [
+    primal("flame", "Rite of the Flame", "icons/magic/fire/dagger-rune-enchant-blue-gray.webp", "fire"),
+    primal("frozen", "Rite of the Frozen", "icons/magic/water/snowflake-ice-blue.webp", "cold"),
+    primal("storm", "Rite of the Storm", "icons/magic/lightning/bolt-strike-blue.webp", "lightning"),
+    esoteric("dead", "Rite of the Dead", "icons/magic/death/skull-flames-white-blue.webp", "necrotic"),
+    esoteric("oracle", "Rite of the Oracle", "icons/magic/perception/third-eye-blue-red.webp", "psychic"),
+    esoteric("roar", "Rite of the Roar", "icons/magic/sonic/explosion-shock-sound-wave.webp", "thunder"),
     riteFeat("dawn", {
       name: "Rite of the Dawn",
       img: "icons/magic/light/explosion-star-glow-silhouette.webp",
       damageType: "radiant",
-      titleSuffix: "Rite of the Dawn",
       requirements: "Blood Hunter 3 (Order of the Ghostslayer)",
+      level: 3,
       description: `
         <em>Order of the Ghostslayer.</em> When you activate the Rite of the Dawn, the extra damage dealt by your rite is
         radiant damage. Additionally, while that rite is active on your weapon, you gain the following benefits:
@@ -110,13 +79,7 @@ export default function riteDocs() {
         - When you hit an undead creature with a weapon for which the Rite of the Dawn is active, you roll an additional
           hemocraft die when determining the extra damage from the rite.
 
-        <p><em>Automation:</em> enable the rider effects on the rite enchantment while it is active.</p>`
+        <p>The light on your token, the resistance and the extra die against undead are added while the rite is active.</p>`
     })
-  ];
-
-  // Dawn rider effects are separate transfer effects referenced by the enchantment riders
-  const dawnItem = docs.find(d => d.system.identifier === "rite-dawn");
-  dawnItem.effects[0].flags = merge(dawnItem.effects[0].flags, { "blood-hunter": { rite: "dawn", dawn: true } });
-
-  return [["Crimson Rites", docs]];
+  ]]];
 }

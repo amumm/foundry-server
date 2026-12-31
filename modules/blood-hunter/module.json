@@ -2,7 +2,7 @@
   "id": "blood-hunter",
   "title": "Blood Hunter",
   "description": "The Blood Hunter class (levels 1-20) with the Ghostslayer, Lycan, Mutant, and Profane Soul orders, automated for dnd5e with Midi-QOL and DAE.",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "compatibility": {
     "minimum": "13",
     "verified": "13"
@@ -33,12 +33,16 @@
       {
         "id": "times-up",
         "type": "module",
-        "reason": "Expires round- and turn-based durations such as \"until the end of your next turn\"."
+        "reason": "Expires timed effects from spells and other items. Blood Hunter effects end on time without it."
       }
     ]
   },
+  "socket": true,
   "esmodules": [
     "scripts/module.js"
+  ],
+  "styles": [
+    "styles/blood-hunter.css"
   ],
   "languages": [
     {
