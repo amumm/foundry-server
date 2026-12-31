@@ -2,13 +2,13 @@
  * Blood curses: choosing and checking a target, putting the curse on it, and asking about the curses that are reactions.
  */
 import {
-  MODES, MODULE_ID, afterUse, asGM, asPlayerOf, ask, autoUse, beforeUse, bhFlag, choose, confirm, cureEffects, damageRolled,
+  MODES, MODULE_ID, afterUse, aim, asGM, asPlayerOf, ask, autoUse, beforeUse, bhFlag, choose, confirm, cureEffects, damageRolled,
   dealDamage, deleteEffects, distanceBetween, escape, feature, giveAdvantage, guarded, hemocraft, isBH, isBloodless, isEnemy, isHelpless,
-  list, midiConfig, named, nameOf, note, ownActivity, ownEffects, reactionTimeout, remote, report, say, sayLine, sceneTokens, sees,
-  setTargets, setting, struck, targets, tokenFor, updateEffect, useActivity
+  list, midiConfig, named, nameOf, note, ownActivity, ownEffects, pause, pickCreatures, pickTarget, reactionTimeout, remote, report,
+  sayLine, sceneTokens, sees, setting, struck, targets, tokenFor, turnKey, updateEffect, useActivity
 } from "./core.js";
 import { applyEffect, hasEffect, hunterOf, onTurnStart } from "./effects.js";
-import { rollHemocraftDie } from "./dice.js";
+import { rollHemocraftDie, sanguineReroll } from "./dice.js";
 
 const RANGE = 30;
 const curseItem = (hunter, slug) => feature(hunter, `curse-${slug}`);
@@ -109,30 +109,6 @@ Hooks.on("midi-qol.ReactionFilter", (reactions, options, trigger, uuids) => {
 /*  Before a curse is spent                     */
 /* -------------------------------------------- */
 
-/** Use these tokens as the targets of the use that is starting. */
-function aim(config, tokens) {
-  config.midiOptions ??= {};
-  config.midiOptions.targetsToUse = new Set(tokens);
-  setTargets(tokens);
-}
-
-/** The one creature being cursed: the current target, or a pick from the creatures in range. */
-async function pickTarget(activity, token, config) {
-  const aimed = [...(config.midiOptions?.targetsToUse?.size ? config.midiOptions.targetsToUse : targets())];
-  if ( aimed.length === 1 ) return aimed[0];
-  const nearby = aimed.length ? aimed : sceneTokens()
-    .filter(t => (t !== token) && !t.document.hidden && (distanceBetween(token, t) <= RANGE) && sees(token, t))
-    .sort((a, b) => isEnemy(token, b) - isEnemy(token, a) || distanceBetween(token, a) - distanceBetween(token, b));
-  if ( !nearby.length ) {
-    ui.notifications.warn(`Target the creature first. There is nobody you can see within ${RANGE} feet.`);
-    return null;
-  }
-  const id = await choose(activity.item.name, "<p>Who do you curse?</p>", nearby.map(t => ({
-    value: t.id, label: escape(nameOf(t)), hint: token ? `${Math.round(distanceBetween(token, t))} ft` : ""
-  })), { always: true });
-  return nearby.find(t => t.id === id) ?? null;
-}
-
 const afflictions = actor => actor.effects.filter(e => !e.disabled
   && (["charmed", "frightened"].some(s => e.statuses.has(s)) || /possess|dominat|charm|fright/i.test(e.name)));
 const isConcentrating = actor => actor.statuses.has("concentrating") || !!actor.concentration?.effects?.size;
@@ -160,7 +136,7 @@ beforeUse(async (activity, { token, config, workflow }) => {
   token ??= tokenFor(hunter);
   if ( slug === "howl" ) return aimHowl(hunter, token, config, amplified);
 
-  const target = await pickTarget(activity, token, config);
+  const target = await pickTarget(token, config, { title: activity.item.name, question: "Who do you curse?", range: RANGE });
   if ( !target ) return false;
   aim(config, [target]);
 
@@ -199,14 +175,19 @@ beforeUse(async (activity, { token, config, workflow }) => {
   }
 });
 
-/** Howl at every enemy in range who can hear it, unless the player already chose targets. */
+/** Howl at every enemy in range who can hear it, unless the player already chose targets. Asks about neutral bystanders. */
 async function aimHowl(hunter, token, config, amplified) {
   const reach = amplified ? 60 : RANGE;
   const inReach = t => (t !== token) && (distanceBetween(token, t) <= reach) && !hasEffect(t.actor, "curse-howl-immune", hunter)
     && !t.actor.statuses.has("deafened") && (t.actor.system.attributes?.hp?.value > 0)
     && (amplified || affects(hunter, t.actor));
   const chosen = targets().filter(t => t !== token);
-  const heard = (chosen.length ? chosen : sceneTokens().filter(t => isEnemy(token, t) && !t.document.hidden)).filter(inReach);
+  let heard = (chosen.length ? chosen : sceneTokens().filter(t => isEnemy(token, t) && !t.document.hidden)).filter(inReach);
+  const isNeutral = t => t.document.disposition === CONST.TOKEN_DISPOSITIONS.NEUTRAL;
+  if ( !chosen.length && heard.some(isNeutral) ) {
+    heard = await pickCreatures("Blood Curse of the Howl", "Who has to save against the howl?", heard, { ok: "Howl", ticked: t => !isNeutral(t) });
+    if ( !heard ) return false;
+  }
   if ( !heard.length ) {
     ui.notifications.warn(`No ${chosen.length ? "targeted creature" : "enemy"} within ${reach} feet can be affected by the howl.`);
     return false;
@@ -248,7 +229,9 @@ afterUse(async workflow => {
   }
   await SPECIAL[slug]?.({ hunter, item, amplified, workflow, auto, token: hit[0], tokens: hit });
   if ( slug === "soul-eater" ) return;
-  for ( const token of hit ) {
+  // A creature that saved isn't cursed
+  const landed = ((activity.type === "save") && checksSaves()) ? hit.filter(t => workflow.failedSaves?.has(t)) : hit;
+  for ( const token of landed ) {
     if ( token.actor === hunter ) continue;
     for ( const fn of cursed ) await fn(hunter, token, { slug, amplified });
   }
@@ -262,6 +245,7 @@ async function ensureEffects(hunter, item, key, tokens) {
 }
 
 const checksSaves = () => midiConfig().autoCheckSaves !== "none";
+const canFear = target => !target.actor.system.traits?.ci?.value.has("frightened");
 
 const SPECIAL = {
   async binding({ hunter, item, workflow }) {
@@ -271,12 +255,13 @@ const SPECIAL = {
   async howl({ hunter, item, workflow }) {
     if ( !checksSaves() ) return;
     const { dc } = hemocraft(hunter);
-    await ensureEffects(hunter, item, "curse-howl", workflow.failedSaves ?? []);
+    await ensureEffects(hunter, item, "curse-howl", [...(workflow.failedSaves ?? [])].filter(canFear));
     for ( const { target, rollTotal } of workflow.saveDisplayData ?? [] ) {
       const total = Number(rollTotal);
       if ( !target?.actor || !Number.isFinite(total) ) continue;
       if ( workflow.saves?.has(target) ) await applyEffect(hunter, item, "curse-howl-immune", target.actor);
-      else if ( (dc - total) >= 5 ) await applyEffect(hunter, item, "curse-howl-stunned", target.actor);
+      // Stunned only while frightened
+      else if ( ((dc - total) >= 5) && canFear(target) ) await applyEffect(hunter, item, "curse-howl-stunned", target.actor);
     }
   },
 
@@ -316,6 +301,21 @@ const SPECIAL = {
     await sayLine(hunter, item.name, `${escape(hunter.name)} regains a pact magic spell slot.`);
   }
 };
+
+/** What hangs on a curse ends with it: the stun of a howl, and the Hexblade's extra damage. */
+Hooks.on("deleteActiveEffect", guarded("A curse ending", async (effect, options, userId) => {
+  const actor = effect.parent;
+  const key = bhFlag(effect, "key") ?? "";
+  if ( (userId !== game.user.id) || !(actor instanceof Actor) || !key.startsWith("curse-") ) return;
+  // The curse may be getting replaced by a new copy, or everything may be ending together
+  await pause(250);
+  const source = bhFlag(effect, "source");
+  const theirs = actor.effects.filter(e => bhFlag(e, "source") === source);
+  const has = test => theirs.some(e => test(bhFlag(e, "key") ?? ""));
+  const over = theirs.filter(e => ((bhFlag(e, "key") === "curse-howl-stunned") && !has(k => k === "curse-howl"))
+    || ((bhFlag(e, "key") === "hexblade-curse") && !has(k => k.startsWith("curse-") && (k !== "curse-howl-immune"))));
+  await deleteEffects(over);
+}));
 
 /* -------------------------------------------- */
 /*  Exorcist: Backlash                          */
@@ -450,6 +450,23 @@ Hooks.on("midi-qol.preCheckHits", guarded("Curse of the Eyeless", async workflow
   }
 }));
 
+/** The amplified curse rolls its die inside every later attack. Sanguine Mastery can reroll those as well. */
+Hooks.on("midi-qol.preCheckHits", guarded("Rerolling Eyeless", async workflow => {
+  const [effect] = ownEffects(workflow.actor, "curse-eyeless");
+  const hunter = effect ? hunterOf(effect) : null;
+  const die = hunter ? workflow.attackRoll?.dice.find(d => (d.flavor === "Eyeless") && (d.total > 0)) : null;
+  if ( !die || (setting("reactionPrompts", "useful") === "off") ) return;
+  const hits = more => [...workflow.targets].filter(t => (workflow.attackRoll.total - more)
+    >= (t.actor?.system.attributes?.ac?.value ?? Infinity)).length;
+  if ( hits(die.faces - die.total) >= hits(0) ) return;
+  const again = await sanguineReroll(hunter, {
+    title: `Eyeless against ${escape(nameOf(workflow.token))}`, value: die.total, faces: die.faces, wantHigh: true
+  });
+  if ( !(again > die.total) ) return;
+  const more = await new Roll(`-${again - die.total}[Eyeless reroll]`).evaluate();
+  await workflow.setAttackRoll(MidiQOL.addRollTo(workflow.attackRoll, more));
+}));
+
 /* -------------------------------------------- */
 /*  Fallen Puppet and Soul Eater                */
 /* -------------------------------------------- */
@@ -558,7 +575,7 @@ remote("puppetAttack", async (hunterUuid, activityUuid, tokenUuid, victimUuid, {
 afterUse(async workflow => {
   const creature = workflow.actor;
   if ( !workflow.activity?.attack || !workflow.attackRoll || !game.combat?.started || (game.combat.combatant?.actor !== creature) ) return;
-  const turn = `${game.combat.id}.${game.combat.round}.${game.combat.turn}`;
+  const turn = turnKey();
   for ( const effect of ownEffects(creature, k => k.startsWith("curse-bloated-agony")) ) {
     const before = bhFlag(effect, "attacks");
     const count = (before?.turn === turn ? before.count : 0) + 1;

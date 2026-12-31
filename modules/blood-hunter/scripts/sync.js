@@ -2,7 +2,7 @@
  * Bring blood hunters made with an earlier version of the module up to date.
  */
 import {
-  BH_CLASS, MODULE_ID, bhFlag, bhLevel, escape, hasFeature, isBH, list, midiConfig, report, setting
+  BH_CLASS, MODULE_ID, bhFlag, bhLevel, escape, guarded, hasFeature, isBH, list, midiConfig, report, setting
 } from "./core.js";
 import { matchCastingAbility } from "./profane.js";
 
@@ -32,6 +32,19 @@ const sourceFor = async (index, type, identifier) => {
   const uuid = index.get(`${type}.${identifier}`);
   return uuid ? fromUuid(uuid) : null;
 };
+
+/** Features other classes have as well, under the same identifier. */
+const SHARED = new Set(["fighting-style", "extra-attack"]);
+
+/** Whether a feature is the blood hunter's own. */
+function isOurs(item) {
+  if ( !SHARED.has(item.system.identifier) ) return true;
+  const [owner] = (item.getFlag("dnd5e", "advancementOrigin") ?? "").split(".");
+  const granter = item.actor.items.get(owner);
+  if ( granter ) return granter.system.identifier === BH_CLASS;
+  const from = item._stats.compendiumSource ?? item.getFlag("dnd5e", "sourceId") ?? "";
+  return from.startsWith(`Compendium.${MODULE_ID}.`);
+}
 
 /* -------------------------------------------- */
 /*  Features                                    */
@@ -83,6 +96,54 @@ async function syncFeature(item, src) {
 /* -------------------------------------------- */
 /*  Class and subclass                          */
 /* -------------------------------------------- */
+
+/** What one choice allows up to the character's level, and what has been picked for it. */
+function choiceState(actor, { configuration, value }) {
+  const swapped = new Set(Object.values(value?.replaced ?? {}).map(r => r.original));
+  const levels = Object.entries(configuration.choices).filter(([level]) => Number(level) <= bhLevel(actor)).map(([level, { count }]) => {
+    // A pick that was swapped later still fills its place, and what it was swapped for doesn't take up another
+    const filled = Object.keys(value?.added?.[level] ?? {})
+      .filter(id => (id !== value.replaced?.[level]?.replacement) && (actor.items.has(id) || swapped.has(id))).length;
+    return { level: Number(level), count: count ?? 0, filled };
+  });
+  return { levels, open: levels.reduce((sum, l) => sum + Math.max(0, l.count - l.filled), 0) };
+}
+
+/** Things on the sheet that belong to a choice but were put there by hand, so no advancement knows about them. */
+function looseFor(actor, { configuration }, index) {
+  const loose = actor.items.filter(i => (i.type === configuration.type) && !i.getFlag("dnd5e", "advancementOrigin")
+    && !i.getFlag("dnd5e", "cachedFor"));
+  if ( configuration.type === "spell" ) {
+    // Another class's spells can't be told apart
+    if ( Object.values(actor.classes).filter(c => c.spellcasting && (c.spellcasting.progression !== "none")).length > 1 ) return [];
+    const cantrips = String(configuration.restriction?.level) === "0";
+    return loose.filter(i => (i.system.level === 0) === cantrips);
+  }
+  const pool = new Set(Array.from(configuration.pool ?? [], p => p.uuid));
+  return loose.filter(i => pool.has(index.get(`${i.type}.${i.system.identifier}`)));
+}
+
+/** Count features and spells that were dragged onto the sheet as the picks they are, so nobody is asked to pick them again. */
+async function adoptLoose(item, index) {
+  const { actor } = item;
+  const updates = [];
+  const advancement = item.toObject().system.advancement;
+  for ( const data of advancement.filter(a => a.type === "ItemChoice") ) {
+    const loose = looseFor(actor, data, index);
+    const { levels } = choiceState(actor, data);
+    for ( const { level, count, filled } of levels ) {
+      for ( const pick of loose.splice(0, Math.max(0, count - filled)) ) {
+        const uuid = pick._stats.compendiumSource ?? pick.getFlag("dnd5e", "sourceId") ?? index.get(`${pick.type}.${pick.system.identifier}`) ?? pick.uuid;
+        data.value.added = { ...(data.value.added ?? {}), [level]: { ...(data.value.added?.[level] ?? {}), [pick.id]: uuid } };
+        const origin = `${item.id}.${data._id}`;
+        updates.push({ _id: pick.id, "flags.dnd5e": { sourceId: uuid, advancementOrigin: origin, advancementRoot: origin } });
+      }
+    }
+  }
+  if ( !updates.length ) return;
+  await item.update({ "system.advancement": advancement });
+  await actor.updateEmbeddedDocuments("Item", updates);
+}
 
 /**
  * Bring the advancements of a class or order up to date and keep every choice already made. Choices that used to be one
@@ -138,13 +199,41 @@ function openChoices(actor) {
     if ( (item.type === "class" ? item.system.identifier : item.system.classIdentifier) !== BH_CLASS ) continue;
     for ( const advancement of Object.values(item.advancement?.byId ?? {}) ) {
       if ( advancement.type !== "ItemChoice" ) continue;
-      const levels = Object.entries(advancement.configuration.choices).filter(([level]) => Number(level) <= bhLevel(actor));
-      const allowed = levels.reduce((sum, [, c]) => sum + (c.count ?? 0), 0);
-      const made = Object.values(advancement.value?.added ?? {}).reduce((sum, items) => sum + Object.keys(items ?? {}).length, 0);
-      if ( made < allowed ) open.push(`${advancement.title} (${allowed - made})`);
+      const left = choiceState(actor, advancement).open;
+      if ( left > 0 ) open.push(`${advancement.title} (${left})`);
     }
   }
   return open;
+}
+
+/* -------------------------------------------- */
+/*  Running effects                             */
+/* -------------------------------------------- */
+
+/** How this version would have marked a brand, Rite of the Dawn or mutagen that an earlier one started. */
+function currentFlags(effect) {
+  const own = effect.flags?.[MODULE_ID] ?? {};
+  if ( own.key ) return null;
+  if ( own.brandedBy ) return { key: "branded", source: own.brandedBy };
+  if ( own.dawnAura ) return { key: "dawn", rite: own.dawnAura, source: effect.parent.uuid };
+  const origin = fromUuidSync(effect.origin ?? "", { strict: false });
+  const item = origin instanceof Item ? origin : origin?.item;
+  const identifier = item?.actor === effect.parent ? item.system.identifier : null;
+  if ( !identifier?.startsWith("mutagen-") ) return null;
+  return { key: "mutagen-boon", mutagen: identifier.slice("mutagen-".length), source: effect.parent.uuid, endsOnRest: true };
+}
+
+async function syncEffects(actor) {
+  const updates = actor.effects.map(e => ({ _id: e.id, flags: { [MODULE_ID]: currentFlags(e) } })).filter(u => u.flags[MODULE_ID]);
+  if ( updates.length ) await actor.updateEmbeddedDocuments("ActiveEffect", updates);
+}
+
+/** Every actor in the world, and those of unlinked tokens in every scene. */
+function* allActors() {
+  yield* game.actors;
+  for ( const scene of game.scenes ) {
+    for ( const token of scene.tokens ) if ( !token.actorLink && token.actor ) yield token.actor;
+  }
 }
 
 /* -------------------------------------------- */
@@ -160,7 +249,7 @@ export async function syncActor(actor, { notify = false } = {}) {
 
   for ( const item of [...actor.items] ) {
     const feature = SYNCED_TYPES.has(item.type);
-    if ( !feature && !LEVELLED_TYPES.has(item.type) ) continue;
+    if ( (!feature && !LEVELLED_TYPES.has(item.type)) || !isOurs(item) ) continue;
     const source = await sourceFor(index, item.type, item.system.identifier);
     if ( !source ) continue;
     if ( feature ) await syncFeature(item, source.toObject());
@@ -181,6 +270,10 @@ export async function syncActor(actor, { notify = false } = {}) {
     added.push("proficiency with alchemist's supplies");
   }
   await matchCastingAbility(actor);
+  for ( const item of actor.items.filter(i => LEVELLED_TYPES.has(i.type) && index.has(`${i.type}.${i.system.identifier}`)) ) {
+    await adoptLoose(item, index);
+  }
+  await syncEffects(actor);
 
   const open = openChoices(actor);
   if ( notify ) {
@@ -194,6 +287,7 @@ export async function syncActor(actor, { notify = false } = {}) {
 async function syncWorld(version) {
   const lines = [];
   let anyOpen = false;
+  for ( const actor of allActors() ) await guarded(`Updating the effects on ${actor.name}`, syncEffects)(actor);
   for ( const actor of game.actors ) {
     if ( !isBH(actor) ) continue;
     try {

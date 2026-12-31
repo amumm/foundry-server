@@ -38,16 +38,31 @@ export function hemocraft(actor) {
   return actor.getRollData().hemocraft ?? { ability: "int", mod: 0, dc: 8, die: "1d4", faces: 4 };
 }
 
+/** An actor's uuid. While it is polymorphed this is still the original's. */
+export function lastingUuid(actor) {
+  const { isPolymorphed, originalActor } = actor?.flags?.dnd5e ?? {};
+  return (isPolymorphed && originalActor && !actor.isToken) ? `Actor.${originalActor}` : actor?.uuid;
+}
+
 /** Effects this module put on an actor, by key, optionally only those from one blood hunter. */
 export function ownEffects(actor, key, source = null) {
   const matches = typeof key === "function" ? key : k => k === key;
   return actor?.effects?.filter(e => matches(bhFlag(e, "key") ?? "", e) && !e.disabled
-    && (!source || (bhFlag(e, "source") === source.uuid))) ?? [];
+    && (!source || (bhFlag(e, "source") === lastingUuid(source)))) ?? [];
 }
+
+/** The turn being played, or null outside a fight. For things that work once per turn. */
+export const turnKey = () => (game.combat?.started ? `${game.combat.id}.${game.combat.round}.${game.combat.turn}` : null);
 
 export function wearingHeavyArmor(actor) {
   return actor?.items?.some(i => (i.type === "equipment") && i.system?.equipped
     && (i.system?.type?.value === "heavy")) ?? false;
+}
+
+/** Conscious with less than half of its hit points. */
+export function belowHalf(actor) {
+  const { value, max, effectiveMax = max } = actor.system.attributes.hp;
+  return (value >= 1) && (value < (effectiveMax / 2));
 }
 
 /** Statuses a creature can't act or react with. */
@@ -171,9 +186,17 @@ export const note = (workflow, data) => {
 /*  Tokens                                      */
 /* -------------------------------------------- */
 
-export const tokenFor = actor => actor?.token?.object ?? actor?.getActiveTokens?.()?.[0] ?? null;
 export const targets = () => [...(game.user.targets ?? [])];
 export const sceneTokens = () => canvas?.tokens?.placeables?.filter(t => t.actor) ?? [];
+
+/** An actor's token on the current scene, also while the actor is polymorphed. */
+export const tokenFor = actor => actor?.token?.object ?? actor?.getActiveTokens?.()?.[0]
+  ?? (actor ? sceneTokens().find(t => lastingUuid(t.actor) === actor.uuid) : null) ?? null;
+
+/** An actor's token documents in every scene. */
+export const tokensOf = actor => (actor.isToken ? [actor.token]
+  : actor.getDependentTokens({ linked: actor.type !== "character" }).filter(t => t.id));
+
 export const nameOf = token => globalThis.MidiQOL?.getTokenPlayerName?.(token) || token?.name || "the creature";
 
 export function distanceBetween(a, b) {
@@ -200,6 +223,40 @@ export const isEnemy = (a, b) => ((a?.document?.disposition ?? 0) * (b?.document
 /** Point this user's targets at the given tokens. */
 export function setTargets(tokens) {
   canvas.tokens?.setTargets?.(tokens.map(t => t.id), { mode: "replace" });
+}
+
+/** Use these tokens as the targets of the use that is starting. */
+export function aim(config, tokens) {
+  config.midiOptions ??= {};
+  config.midiOptions.targetsToUse = new Set(tokens);
+  setTargets(tokens);
+}
+
+/**
+ * The one creature something is used on: the current target, or a pick from the creatures in range.
+ * @param {Token} token               Who is using it.
+ * @param {object} config             The usage that is starting.
+ * @param {object} options
+ * @param {string} options.title
+ * @param {string} options.question
+ * @param {number} [options.range]
+ * @param {boolean} [options.friendly]  Whether it helps: list friends first, and the user too.
+ */
+export async function pickTarget(token, config, { title, question, range = Infinity, friendly = false }) {
+  const aimed = [...(config.midiOptions?.targetsToUse?.size ? config.midiOptions.targetsToUse : targets())];
+  if ( aimed.length === 1 ) return aimed[0];
+  const rank = t => Number(isEnemy(token, t) === friendly);
+  const nearby = aimed.length ? aimed : sceneTokens()
+    .filter(t => (friendly || (t !== token)) && !t.document.hidden && (distanceBetween(token, t) <= range) && sees(token, t))
+    .sort((a, b) => (rank(a) - rank(b)) || (distanceBetween(token, a) - distanceBetween(token, b)));
+  if ( !nearby.length ) {
+    ui.notifications.warn(`Target the creature first.${Number.isFinite(range) ? ` There is nobody you can see within ${range} feet.` : ""}`);
+    return null;
+  }
+  const id = await choose(title, `<p>${question}</p>`, nearby.map(t => ({
+    value: t.id, label: escape(nameOf(t)), hint: token ? `${Math.round(distanceBetween(token, t))} ft` : ""
+  })), { always: true });
+  return nearby.find(t => t.id === id) ?? null;
 }
 
 /* -------------------------------------------- */
@@ -293,6 +350,20 @@ export async function pickMany(title, content, fields, { ok = "OK" } = {}) {
   });
 }
 
+/** Tick creatures in a list. Resolves to the ticked tokens, or null if it was closed. */
+export async function pickCreatures(title, question, tokens, { ok, ticked }) {
+  const picked = await foundry.applications.api.DialogV2.input({
+    window: { title, icon: "fa-solid fa-droplet" },
+    classes: ["blood-hunter-ask"],
+    position: { width: 420 },
+    content: `<p>${question}</p><div class="blood-hunter-grid">${tokens.map(t => `<label class="checkbox"><input type="checkbox"
+      name="${t.id}" ${ticked(t) ? "checked" : ""}> ${escape(nameOf(t))}</label>`).join("")}</div>`,
+    ok: { label: ok },
+    rejectClose: false
+  });
+  return picked ? tokens.filter(t => picked[t.id]) : null;
+}
+
 /** The user who should answer for a character: whoever plays it, otherwise the GM. */
 export function playerOf(actor) {
   const owners = game.users.filter(u => u.active && !u.isGM && actor.testUserPermission(u, "OWNER"));
@@ -364,14 +435,20 @@ remote("updateEffect", async (uuid, changes) => {
   if ( isOurs(effect) ) await effect.update(changes);
 });
 
-const exists = effect => !!effect?.parent?.effects?.has(effect.id);
-const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
+/** Looked up from the top, because the effects of a token that was deleted are still in its own list. */
+const exists = effect => !!fromUuidSync(effect?.uuid ?? "", { strict: false });
+export const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+/** Deletions this client is waiting for, by uuid. */
+const leaving = new Map();
 
 /** Delete an effect unless something else already has, or is doing it at the same moment. */
 async function removeQuietly(effect) {
   if ( !exists(effect) ) return;
+  const { uuid } = effect;
+  if ( !leaving.has(uuid) ) leaving.set(uuid, effect.delete().finally(() => leaving.delete(uuid)));
   try {
-    await effect.delete();
+    await leaving.get(uuid);
   } catch(err) {
     await pause(250);
     if ( exists(effect) ) throw err;
@@ -414,10 +491,20 @@ export async function updateEffect(effect, changes) {
   return asGM("updateEffect", effect.uuid, changes);
 }
 
-/** Deal damage through Midi-QOL, so it is applied or shown the way the table has Midi-QOL set up. */
+/**
+ * Deal damage through Midi-QOL, so it is applied or shown the way the table has Midi-QOL set up. Resolves once that is
+ * done, because Midi-QOL loses one of two amounts dealt to the same creature at the same time.
+ */
 export async function dealDamage(source, targetToken, formula, type, title) {
   const roll = await new CONFIG.Dice.DamageRoll(String(formula), source.getRollData(), { type }).evaluate();
-  return new MidiQOL.DamageOnlyWorkflow(source, tokenFor(source), roll.total, type, [targetToken], roll, {
+  let workflow, hook;
+  const done = new Promise(resolve => {
+    hook = Hooks.on("midi-qol.RollComplete", finished => { if ( finished === workflow ) resolve(); });
+  });
+  workflow = new MidiQOL.DamageOnlyWorkflow(source, tokenFor(source), roll.total, type, [targetToken], roll, {
     flavor: title, itemCardUuid: "new"
   });
+  await Promise.race([done, pause(5000)]);
+  Hooks.off("midi-qol.RollComplete", hook);
+  return workflow;
 }

@@ -2,9 +2,9 @@
  * Order of the Profane Soul: what each patron's Rite Focus does, Mystic Frenzy, and pact magic upkeep.
  */
 import {
-  MODES, MODULE_ID, afterUse, asPlayerOf, ask, attackWith, beforeUse, bhFlag, confirm, deleteEffects, distanceBetween, escape,
-  feature, guarded, hasActiveRite, hasFeature, heal, hemocraft, isBH, isEnemy, nameOf, ownActivity, ownEffects, reactionTimeout,
-  remote, riteOn, sceneTokens, setting, struck, tokenFor, useActivity
+  MODES, MODULE_ID, afterUse, aim, asPlayerOf, ask, attackWith, autoUse, beforeUse, bhFlag, confirm, deleteEffects, distanceBetween,
+  escape, feature, guarded, hasActiveRite, hasFeature, heal, hemocraft, isBH, isEnemy, midiConfig, nameOf, ownActivity, ownEffects, pickCreatures,
+  pickTarget, reactionTimeout, remote, riteOn, sceneTokens, setting, struck, tokenFor, turnKey, useActivity
 } from "./core.js";
 import { canReact, onCursed } from "./curses.js";
 import { rollHemocraftDie } from "./dice.js";
@@ -22,6 +22,15 @@ beforeUse(async activity => {
   if ( !isBH(activity.actor) || !bhFlag(activity, "needsRite") || hasActiveRite(activity.actor) ) return;
   ui.notifications.warn(`${activity.name} needs an active crimson rite.`);
   return false;
+});
+
+beforeUse(async (activity, { token, config }) => {
+  if ( !isBH(activity.actor) || (activity.name !== "Celestial Healing") || autoUse(config) ) return;
+  const target = await pickTarget(token ?? tokenFor(activity.actor), config, {
+    title: activity.name, question: "Who do you heal?", range: 60, friendly: true
+  });
+  if ( !target ) return false;
+  aim(config, [target]);
 });
 
 afterUse(async ({ actor, activity }) => {
@@ -46,9 +55,8 @@ afterUse(async workflow => {
   const fathomless = patron(hunter, "fathomless");
   const [target] = struck(workflow).filter(alive);
   if ( fathomless && target ) {
-    const { combat } = game;
-    const turn = combat?.started ? `${combat.id}.${combat.round}.${combat.turn}` : null;
-    if ( turn && ((combat.combatant?.actor !== hunter) || (bhFlag(hunter, "graspTurn") === turn)) ) return;
+    const turn = turnKey();
+    if ( turn && (bhFlag(hunter, "graspTurn") === turn) ) return;
     const movement = target.actor.system.attributes?.movement ?? {};
     const changes = ["walk", "burrow", "climb", "fly", "swim"].filter(m => movement[m] > 0)
       .map(m => [`system.attributes.movement.${m}`, MODES.ADD, `-${Math.min(10, movement[m])}`]);
@@ -71,17 +79,8 @@ afterUse(async workflow => {
   const near = sceneTokens().filter(t => (t !== target) && (t !== mine) && !t.document.hidden && alive(t) && (distanceBetween(t, target) <= 10));
   let chosen = [];
   if ( near.length ) {
-    const picked = await foundry.applications.api.DialogV2.input({
-      window: { title: "Rite Focus: The Great Old One", icon: "fa-solid fa-droplet" },
-      classes: ["blood-hunter-ask"],
-      position: { width: 420 },
-      content: `<p>${escape(nameOf(target))} is frightened of you. Who else within 10 feet of it?</p><div class="blood-hunter-grid">${
-        near.map(t => `<label class="checkbox"><input type="checkbox" name="${t.id}" ${isEnemy(mine, t) ? "checked" : ""}> ${
-          escape(nameOf(t))}</label>`).join("")}</div>`,
-      ok: { label: "Frighten" },
-      rejectClose: false
-    });
-    chosen = near.filter(t => picked?.[t.id]);
+    chosen = await pickCreatures("Rite Focus: The Great Old One", `${escape(nameOf(target))} is frightened of you. Who else within
+      10 feet of it?`, near, { ok: "Frighten", ticked: t => isEnemy(mine, t) }) ?? [];
   }
   for ( const token of [target, ...chosen].filter(alive) ) await applyEffect(hunter, item, "goo-fright", token.actor);
 });
@@ -112,7 +111,8 @@ onCursed(async (hunter, token) => {
   if ( !item || !hasActiveRite(hunter) ) return;
   const [curse] = ownEffects(token.actor, k => k.startsWith("curse-"), hunter)
     .sort((a, b) => (b._stats.createdTime ?? 0) - (a._stats.createdTime ?? 0));
-  await applyEffect(hunter, item, "hexblade-curse", token.actor, { expires: bhFlag(curse, "expires") ?? "sourceNextTurnEnd" });
+  // The bonus lasts as long as the curse does. Curses that are over at once, such as Exorcist, leave nothing to use it on
+  if ( curse ) await applyEffect(hunter, item, "hexblade-curse", token.actor, { expires: bhFlag(curse, "expires") });
 });
 
 /* -------------------------------------------- */
@@ -160,11 +160,17 @@ Hooks.on("dnd5e.damageActor", guarded("Halving necrotic damage", async (actor, c
 /*  Mystic Frenzy (7)                           */
 /* -------------------------------------------- */
 
+/** The turn each blood hunter was last asked in, as one cantrip can be several attacks. */
+const frenzied = new Map();
+
 afterUse(async workflow => {
   const hunter = workflow.actor;
   const { item, activity } = workflow;
   if ( !isBH(hunter) || !hasFeature(hunter, "ps-mystic-frenzy") || (item?.type !== "spell") || (item.system.level !== 0) ) return;
   if ( (activity.activation?.type !== "action") || !game.combat?.started || (game.combat.combatant?.actor !== hunter) ) return;
+  const spent = (midiConfig().enforceBonusActions !== "none") && globalThis.MidiQOL?.hasUsedBonusAction?.(hunter);
+  if ( spent || (frenzied.get(hunter.uuid) === turnKey()) ) return;
+  frenzied.set(hunter.uuid, turnKey());
   confirm("Mystic Frenzy", "<p>You cast a cantrip with your action. Make a weapon attack as a bonus action? Target who you attack first.</p>",
     { yes: "Attack", no: "Not now" }).then(yes => {
     if ( yes ) return useActivity(ownActivity(feature(hunter, "ps-mystic-frenzy"), "Frenzy Attack"));

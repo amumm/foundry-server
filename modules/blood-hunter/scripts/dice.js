@@ -4,15 +4,13 @@
 import {
   MODULE_ID, afterUse, asPlayerOf, beforeUse, bhFlag, confirm, creatureType, damageRolled, escape, feature, guarded,
   hasActiveRite, hasFeature, hemocraft, isBH, note, ownEffects, reactionTimeout, remote, report, riteOn, say,
-  sayLine, struck, updateEffect
+  sayLine, struck, turnKey, updateEffect
 } from "./core.js";
 import { isHybrid, lycanData } from "./data.js";
 
 /* -------------------------------------------- */
 /*  Sanguine Mastery                            */
 /* -------------------------------------------- */
-
-const turnKey = () => (game.combat?.started ? `${game.combat.id}.${game.combat.round}.${game.combat.turn}` : null);
 
 /** Sanguine Mastery works once per turn. Outside combat there are no turns to count. */
 function canReroll(actor) {
@@ -30,7 +28,7 @@ remote("offerReroll", async (actorUuid, title, content) => {
 });
 
 /** Offer the once-per-turn reroll when it is likely to help. Resolves to the new number, or null. */
-async function sanguineReroll(actor, { title, value, faces, wantHigh }) {
+export async function sanguineReroll(actor, { title, value, faces, wantHigh }) {
   const poor = wantHigh ? (value <= faces / 2) : (value > faces / 2);
   if ( !poor || !canReroll(actor) ) return null;
   if ( !(await asPlayerOf(actor, "offerReroll", actor.uuid, title, `your hemocraft die came up ${value} on a d${faces}.`)) ) return null;
@@ -178,8 +176,9 @@ export async function damageBonus({ actor, item, workflow }) {
 
   const target = struck(workflow)[0]?.actor;
   const isWeapon = item?.type === "weapon";
-  const type = workflow.activity.actionType;
   const mode = attackModeOf(workflow);
+  // A thrown melee weapon makes a ranged attack
+  const type = workflow.activity.getActionType?.(mode) ?? workflow.activity.actionType;
   const rite = isWeapon && workflow.activity.attack ? riteOn(item) : null;
 
   if ( rite ) {
@@ -217,13 +216,16 @@ afterUse(async workflow => {
 /*  Rerolling rite dice                         */
 /* -------------------------------------------- */
 
+/** Dice of one size that count in some rolls. */
+const activeDice = (rolls, faces) => rolls.flatMap(roll => roll.dice.filter(d => d.faces === faces)
+  .flatMap(term => term.results.filter(r => r.active).map(result => ({ roll, term, result }))));
+
 /** Every hemocraft die in a weapon's damage, so it can be rerolled in place. */
 function hemocraftDice(workflow, rite, faces) {
   const type = bhFlag(rite, "damageType");
   const weaponRolls = (workflow.damageRolls ?? []).slice(1).filter(r => r.options?.type === type);
   const bonusRolls = (workflow.bonusDamageRolls ?? []).filter(r => r.options?.[MODULE_ID]?.hemocraftDie);
-  return [...weaponRolls.slice(-1), ...bonusRolls].flatMap(roll => roll.dice.filter(d => d.faces === faces)
-    .flatMap(term => term.results.filter(r => r.active).map(result => ({ roll, term, result }))));
+  return activeDice([...weaponRolls.slice(-1), ...bonusRolls], faces);
 }
 
 /** Replace a die with a second roll, keeping whichever is higher, and show both in the roll's tooltip. */
@@ -233,6 +235,18 @@ function useReroll({ roll, term, result }, number) {
   term.results.push(better ? { result: number, active: true } : { result: number, active: false, discarded: true });
   roll._total = roll._evaluateTotal();
 }
+
+/** Healing that a feature rolls hemocraft dice for. */
+Hooks.on("midi-qol.DamageRollComplete", guarded("Healing dice", async workflow => {
+  const { actor, activity } = workflow;
+  if ( !isBH(actor) || !bhFlag(activity, "hemocraftDie") || !workflow.damageRolls?.length ) return;
+  const { faces } = hemocraft(actor);
+  const [die] = activeDice(workflow.damageRolls, faces);
+  const again = die ? await sanguineReroll(actor, { title: activity.name, value: die.result.result, faces, wantHigh: true }) : null;
+  if ( again === null ) return;
+  useReroll(die, again);
+  await workflow.setDamageRolls(workflow.damageRolls);
+}));
 
 Hooks.on("midi-qol.DamageRollComplete", guarded("Rite dice", async workflow => {
   const actor = workflow.actor;

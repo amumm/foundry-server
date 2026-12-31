@@ -3,7 +3,7 @@
  */
 import {
   MODULE_ID, afterUse, beforeUse, bhFlag, choose, confirm, dealDamage, deleteEffects, escape, feature, guarded, isBH,
-  isHelpless, ownEffects, sayLine, tokenFor
+  isHelpless, ownEffects, sayLine, tokenFor, tokensOf
 } from "./core.js";
 import { AETHER_MOVEMENT } from "./data.js";
 import { applyEffect } from "./effects.js";
@@ -38,7 +38,7 @@ afterUse(async ({ actor, activity }) => {
 
 /** Move the way the aether allows while the effect is on, and go back to normal afterwards. */
 async function setMovement(actor, walking) {
-  for ( const token of actor.getActiveTokens(false, true) ) {
+  for ( const token of tokensOf(actor) ) {
     if ( !token.isOwner ) continue;
     if ( walking && (token.movementAction !== AETHER_MOVEMENT) ) {
       await token.update({ movementAction: AETHER_MOVEMENT, [`flags.${MODULE_ID}.movementBefore`]: token.movementAction });
@@ -49,6 +49,11 @@ async function setMovement(actor, walking) {
     }
   }
 }
+
+// A token placed while its ghostslayer is in the aether, or copied from one that was
+Hooks.on("createToken", guarded("Aether Walk", async token => {
+  if ( game.user.isActiveGM && isBH(token.actor) ) await setMovement(token.actor, ownEffects(token.actor, "aether-walk").length > 0);
+}));
 
 Hooks.on("createActiveEffect", guarded("Aether Walk", async (effect, options, userId) => {
   if ( (userId !== game.user.id) || !isAether(effect) || !(effect.parent instanceof Actor) ) return;

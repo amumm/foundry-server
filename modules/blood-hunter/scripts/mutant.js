@@ -2,8 +2,8 @@
  * Order of the Mutant: concocting, drinking and flushing mutagens.
  */
 import {
-  MODULE_ID, afterUse, asPlayerOf, attackWith, autoUse, beforeUse, bhFlag, bhLevel, choose, confirm, deleteEffects, escape,
-  feature, guarded, hasFeature, heal, isBH, note, ownActivity, ownEffects, pickMany, remote, sayLine, useActivity
+  MODULE_ID, afterUse, asPlayerOf, attackWith, autoUse, beforeUse, belowHalf, bhFlag, bhLevel, choose, confirm, deleteEffects, escape,
+  feature, guarded, hasFeature, heal, isBH, note, ownActivity, ownEffects, pickMany, remote, sayLine, tokensOf, useActivity
 } from "./core.js";
 import { applyEffect, onTurnStart } from "./effects.js";
 
@@ -148,32 +148,37 @@ beforeUse(async activity => {
   return false;
 });
 
-/** Darkvision from Nighteye reaches the token's sight, and goes back to what it was afterwards. */
-Hooks.on("createActiveEffect", guarded("Nighteye", async (effect, options, userId) => {
-  const actor = effect.parent;
-  if ( (userId !== game.user.id) || !(actor instanceof Actor) || (bhFlag(effect, "mutagen") !== "nighteye") || (bhFlag(effect, "key") !== "mutagen-boon") ) return;
-  const range = actor.system.attributes.senses?.darkvision ?? 60;
-  for ( const token of actor.getActiveTokens(false, true) ) {
-    if ( !token.isOwner || !token.sight.enabled || (token.sight.range >= range) ) continue;
-    const { range: before, visionMode } = token.sight;
-    await token.update({ "sight.range": range, "sight.visionMode": "darkvision", [`flags.${MODULE_ID}.sightBefore`]: { range: before, visionMode } });
-  }
-}));
+const isNighteye = effect => (bhFlag(effect, "mutagen") === "nighteye") && (bhFlag(effect, "key") === "mutagen-boon");
 
-Hooks.on("deleteActiveEffect", guarded("Nighteye ending", async (effect, options, userId) => {
-  const actor = effect.parent;
-  if ( (userId !== game.user.id) || !(actor instanceof Actor) || (bhFlag(effect, "mutagen") !== "nighteye") || (bhFlag(effect, "key") !== "mutagen-boon") ) return;
-  for ( const token of actor.getActiveTokens(false, true) ) {
-    const before = token.getFlag(MODULE_ID, "sightBefore");
-    if ( !before || !token.isOwner ) continue;
-    await token.update({ "sight.range": before.range, "sight.visionMode": before.visionMode, [`flags.${MODULE_ID}.-=sightBefore`]: null });
+/** Darkvision from Nighteye reaches the token's sight, and goes back to what it was afterwards. */
+async function syncSight(token) {
+  if ( !token.isOwner ) return;
+  const before = token.getFlag(MODULE_ID, "sightBefore");
+  if ( !active(token.actor).some(isNighteye) ) {
+    if ( before ) await token.update({
+      "sight.range": before.range, "sight.visionMode": before.visionMode, [`flags.${MODULE_ID}.-=sightBefore`]: null
+    });
+    return;
   }
+  const reach = token.actor.system.attributes.senses?.darkvision ?? 60;
+  const { enabled, range, visionMode } = token.sight;
+  if ( before || !enabled || (range >= reach) ) return;
+  await token.update({ "sight.range": reach, "sight.visionMode": "darkvision", [`flags.${MODULE_ID}.sightBefore`]: { range, visionMode } });
+}
+
+for ( const hook of ["createActiveEffect", "deleteActiveEffect"] ) {
+  Hooks.on(hook, guarded("Nighteye", async (effect, options, userId) => {
+    if ( (userId !== game.user.id) || !(effect.parent instanceof Actor) || !isNighteye(effect) ) return;
+    for ( const token of tokensOf(effect.parent) ) await syncSight(token);
+  }));
+}
+Hooks.on("createToken", guarded("Nighteye", async token => {
+  if ( game.user.isActiveGM && isBH(token.actor) ) await syncSight(token);
 }));
 
 onTurnStart(async actor => {
   if ( !isBH(actor) || !bhFlag(actor, "mutagenReconstruction") ) return;
-  const { value, max } = actor.system.attributes.hp;
-  if ( (value >= 1) && (value < (max / 2)) ) await heal(actor, actor.system.attributes.prof ?? 2, "Reconstruction");
+  if ( belowHalf(actor) ) await heal(actor, actor.system.attributes.prof ?? 2, "Reconstruction");
 });
 
 /* -------------------------------------------- */

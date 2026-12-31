@@ -3,7 +3,7 @@
  */
 import {
   MODULE_ID, afterUse, beforeUse, bhFlag, choose, createEffects, deleteEffects, escape, guarded, hasActiveRite,
-  hasFeature, isBH, note, ownEffects, riteOn, riteWeapons, sayLine
+  hasFeature, isBH, lastingUuid, note, ownEffects, riteOn, riteWeapons, sayLine, tokensOf
 } from "./core.js";
 import { isHybrid } from "./data.js";
 
@@ -65,7 +65,12 @@ Hooks.on("createActiveEffect", guarded("Starting a rite", async (effect, options
 }));
 
 Hooks.on("deleteActiveEffect", guarded("Ending a rite", async (effect, options, userId) => {
-  if ( (userId === game.user.id) && (bhFlag(effect, "rite") === "dawn") ) await endDawn(effect.parent?.actor, effect);
+  if ( (userId === game.user.id) && (bhFlag(effect, "rite") === "dawn") ) await endDawn(effect.parent?.actor);
+}));
+
+// Sold, given away, dropped or broken
+Hooks.on("deleteItem", guarded("Losing a rite weapon", async (item, options, userId) => {
+  if ( (userId === game.user.id) && item.effects.some(e => bhFlag(e, "rite") === "dawn") ) await endDawn(item.actor);
 }));
 
 /** Nobody else gets the benefit of a rite, so it doesn't travel with a weapon that changes hands. */
@@ -104,7 +109,9 @@ afterUse(async ({ actor, activity }) => {
 });
 
 Hooks.on("dnd5e.restCompleted", guarded("Ending rites on a rest", async actor => {
-  if ( isBH(actor) && actor.isOwner ) await clearRites(actor);
+  if ( !isBH(actor) || !actor.isOwner ) return;
+  await clearRites(actor);
+  await endDawn(actor);
 }));
 
 /* -------------------------------------------- */
@@ -113,6 +120,8 @@ Hooks.on("dnd5e.restCompleted", guarded("Ending rites on a rest", async actor =>
 
 const LIGHT_KEY = "lightBeforeDawn";
 const isDawnLit = actor => ownEffects(actor, "dawn").length > 0;
+
+const isBurning = (actor, uuid) => actor.items.some(i => i.effects.some(e => e.uuid === uuid));
 
 async function lightToken(token) {
   if ( !token?.isOwner || token.getFlag(MODULE_ID, LIGHT_KEY) ) return;
@@ -131,39 +140,52 @@ async function startDawn(actor, rite) {
     origin: rite.uuid,
     description: "Resistance to necrotic damage, and the weapon sheds bright light for 20 feet.",
     changes: [{ key: "system.traits.dr.value", mode: CONST.ACTIVE_EFFECT_MODES.ADD, value: "necrotic" }],
-    flags: { [MODULE_ID]: { key: "dawn", source: actor.uuid, rite: rite.uuid } }
+    flags: { [MODULE_ID]: { key: "dawn", source: lastingUuid(actor), rite: rite.uuid } }
   }]);
-  for ( const token of actor.getActiveTokens(false, true) ) await lightToken(token);
+  for ( const token of tokensOf(actor) ) await lightToken(token);
 }
 
-async function endDawn(actor, rite) {
+async function darkenToken(token) {
+  const before = token.getFlag(MODULE_ID, LIGHT_KEY);
+  if ( before && token.isOwner ) await token.update({ light: before, [`flags.${MODULE_ID}.-=${LIGHT_KEY}`]: null });
+}
+
+/** End what the Rite of the Dawn gives once the rite itself is gone, whether it was ended or left with its weapon. */
+async function endDawn(actor) {
   if ( !actor ) return;
-  await deleteEffects(actor.effects.filter(e => (bhFlag(e, "key") === "dawn") && (bhFlag(e, "rite") === rite.uuid)));
+  await deleteEffects(actor.effects.filter(e => (bhFlag(e, "key") === "dawn") && !isBurning(actor, bhFlag(e, "rite"))));
   if ( isDawnLit(actor) ) return;
-  for ( const token of actor.getActiveTokens(false, true) ) {
-    const before = token.getFlag(MODULE_ID, LIGHT_KEY);
-    if ( before && token.isOwner ) await token.update({ light: before, [`flags.${MODULE_ID}.-=${LIGHT_KEY}`]: null });
-  }
+  for ( const token of tokensOf(actor) ) await darkenToken(token);
 }
 
-// A token placed while the rite is already burning
+// A token placed while the rite is already burning, or copied from one that was lit
 Hooks.on("createToken", guarded("Lighting a token", async token => {
-  if ( game.user.isActiveGM && isDawnLit(token.actor) ) await lightToken(token);
+  if ( !game.user.isActiveGM || !isBH(token.actor) ) return;
+  if ( isDawnLit(token.actor) ) await lightToken(token);
+  else await darkenToken(token);
 }));
 
 /* -------------------------------------------- */
 /*  Rite Revival (Ghostslayer 18)               */
 /* -------------------------------------------- */
 
-/** Massive damage kills outright: what is left after reaching 0 is at least the hit point maximum. */
+/**
+ * Massive damage kills outright: what is left after reaching 0 is at least the hit point maximum. Midi-QOL passes the damage
+ * options on to the update that follows and the system doesn't, so the actor is remembered as well.
+ */
+const killed = new WeakSet();
 Hooks.on("dnd5e.preApplyDamage", (actor, amount, updates, options) => {
   const hp = actor.system.attributes?.hp;
-  if ( hp && (amount - (hp.temp ?? 0) - hp.value >= hp.effectiveMax) ) options.bloodHunterKilled = true;
+  killed.delete(actor);
+  if ( !hp || ((amount - (hp.temp ?? 0) - hp.value) < hp.effectiveMax) ) return;
+  options.bloodHunterKilled = true;
+  killed.add(actor);
+  setTimeout(() => killed.delete(actor), 1000);
 });
 
 Hooks.on("preUpdateActor", (actor, changes, options) => {
   const hp = foundry.utils.getProperty(changes, "system.attributes.hp.value");
-  if ( (hp === undefined) || (hp > 0) || options.bloodHunterKilled || !(actor.system.attributes?.hp?.value > 0) ) return;
+  if ( (hp === undefined) || (hp > 0) || options.bloodHunterKilled || killed.has(actor) || !(actor.system.attributes?.hp?.value > 0) ) return;
   if ( !hasFeature(actor, "gs-rite-revival") || !hasActiveRite(actor) ) return;
   foundry.utils.setProperty(changes, "system.attributes.hp.value", 1);
   options.bloodHunterRiteRevival = true;

@@ -2,9 +2,9 @@
  * Brand of Castigation and what each order adds to it, plus Hardened Soul.
  */
 import {
-  BH_CLASS, MODES, MODULE_ID, afterUse, asGM, asPlayerOf, beforeUse, bhFlag, confirm, cureEffects, damageRolled, dealDamage,
-  deleteEffects, distanceBetween, escape, feature, guarded, hasFeature, hemocraft, isBH, midiConfig, named, nameOf, ownActivity,
-  ownEffects, remote, riteOn, sayLine, sceneTokens, sees, struck, tokenFor, useActivity
+  BH_CLASS, MODES, MODULE_ID, afterUse, aim, asGM, asPlayerOf, ask, autoUse, beforeUse, bhFlag, confirm, cureEffects, damageRolled,
+  dealDamage, deleteEffects, distanceBetween, escape, feature, guarded, hasFeature, hemocraft, isBH, midiConfig, named, nameOf,
+  ownActivity, ownEffects, pickTarget, remote, report, riteOn, sayLine, sceneTokens, sees, struck, tokenFor, useActivity
 } from "./core.js";
 import { isHybrid } from "./data.js";
 import { applyEffect, hasEffect, hunterOf } from "./effects.js";
@@ -63,6 +63,17 @@ function direction(from, to) {
   return words[Math.round(((angle + 360) % 360) / 45) % 8];
 }
 
+// Used from the sheet: settle who gets the brand before the use is spent
+beforeUse(async (activity, { token, config }) => {
+  const hunter = activity.actor;
+  if ( !isBH(hunter) || (activity.item.system.identifier !== BRAND) || (activity.name !== "Brand") || autoUse(config) ) return;
+  const target = await pickTarget(token ?? tokenFor(hunter), config, {
+    title: RETALIATION, question: "Which creature did you damage with a rite weapon?"
+  });
+  if ( !target ) return false;
+  aim(config, [target]);
+});
+
 afterUse(async workflow => {
   const { activity, actor: hunter } = workflow;
   if ( !isBH(hunter) || (activity?.item?.system.identifier !== BRAND) ) return;
@@ -83,6 +94,9 @@ afterUse(async workflow => {
   }
 });
 
+/** Fights in which a blood hunter doesn't want to be asked again, by actor. */
+const quiet = new Map();
+
 /** After damaging a creature with a rite weapon, offer to brand it. */
 afterUse(async workflow => {
   const hunter = workflow.actor;
@@ -90,11 +104,20 @@ afterUse(async workflow => {
   const item = feature(hunter, BRAND);
   if ( !item || !(item.system.uses?.value > 0) ) return;
   const target = hurtBy(workflow).find(t => (t.actor.system.attributes?.hp?.value > 0) && !isBranded(t.actor, hunter));
-  if ( !target ) return;
-  if ( await confirm(RETALIATION, `<p>Brand <strong>${escape(nameOf(target))}</strong>? You can do this once between
-    rests, and it replaces any brand you already have out.</p>`, { yes: "Brand it", no: "Not now", timeout: 60 }) ) {
-    await useActivity(ownActivity(item, "Brand"), { targets: [target] });
-  }
+  const fight = game.combat?.started ? game.combat.id : null;
+  if ( !target || (fight && (quiet.get(hunter.uuid) === fight)) ) return;
+  const answer = await ask({
+    title: RETALIATION,
+    content: `<p>Brand <strong>${escape(nameOf(target))}</strong>? You can do this once between rests, and it replaces any brand
+      you already have out.</p>`,
+    timeout: 60,
+    buttons: [
+      { action: "yes", label: "Brand it" }, { action: "no", label: "Not now" },
+      ...(fight ? [{ action: "quiet", label: "Not this fight" }] : [])
+    ]
+  });
+  if ( answer === "quiet" ) quiet.set(hunter.uuid, fight);
+  else if ( answer === "yes" ) await useActivity(ownActivity(item, "Brand"), { targets: [target] });
 });
 
 /* -------------------------------------------- */
@@ -127,7 +150,7 @@ afterUse(async workflow => {
     const hunterToken = tokenFor(hunter);
     if ( !hunterToken ) continue;
     const near = t => (t !== attackerToken) && (distanceBetween(t, hunterToken) <= 5) && sees(hunterToken, t);
-    if ( !hurt.some(t => (t.actor === hunter) || near(t)) ) continue;
+    if ( !hurt.some(t => (t === hunterToken) || (t.actor === hunter) || near(t)) ) continue;
     const mult = Number(hunter.system.scale?.[BH_CLASS]?.["brand-mult"]?.value ?? 1) || 1;
     await dealDamage(hunter, attackerToken, Math.max(1, hemocraft(hunter).mod) * mult, "psychic", RETALIATION);
   }
@@ -267,14 +290,34 @@ function isWarlockSpell(item, actor) {
   return casters.length <= 1;
 }
 
+/** What the class changes about a creature's save against an activity. */
+function saveModes(actor, activity, caster = activity?.actor) {
+  const modes = {};
+  if ( bhFlag(actor, "hardenedSoul") && charmsOrFrightens(activity) ) modes.advantage = "Hardened Soul";
+  if ( isBH(caster) && hasFeature(caster, "ps-brand-sapping") && isBranded(actor, caster) && isWarlockSpell(activity?.item, caster) ) {
+    modes.disadvantage = "Brand of the Sapping Scar";
+  }
+  return modes;
+}
+
 Hooks.on("midi-qol.preTargetSave", (target, workflow, details) => {
   if ( details.rollType && (details.rollType !== "save") ) return;
-  const actor = target.actor;
-  const activity = workflow.saveActivity ?? workflow.activity;
-  if ( bhFlag(actor, "hardenedSoul") && charmsOrFrightens(activity) ) setMode(details, "advantage", "Hardened Soul");
-  const caster = workflow.actor;
-  if ( isBH(caster) && hasFeature(caster, "ps-brand-sapping") && isBranded(actor, caster) && isWarlockSpell(activity?.item, caster) ) {
-    setMode(details, "disadvantage", "Brand of the Sapping Scar");
+  const modes = saveModes(target.actor, workflow.saveActivity ?? workflow.activity, workflow.actor);
+  for ( const [mode, label] of Object.entries(modes) ) setMode(details, mode, label);
+});
+
+// A save rolled with the button on a chat card, where Midi-QOL leaves it to the player to know about these
+Hooks.on("dnd5e.preRollSavingThrowV2", config => {
+  try {
+    const id = config.event?.target?.closest?.("[data-message-id]")?.dataset.messageId;
+    const activity = game.messages.get(id)?.getAssociatedActivity?.();
+    if ( !activity || !config.subject ) return;
+    for ( const mode of Object.keys(saveModes(config.subject, activity)) ) {
+      config[mode] = true;
+      for ( const roll of config.rolls ?? [] ) (roll.options ??= {})[mode] = true;
+    }
+  } catch(err) {
+    report("Could not check the save", err);
   }
 });
 

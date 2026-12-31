@@ -153,16 +153,17 @@ export default function curseDocs() {
 
       <strong>Amplify.</strong> The cursed creature takes 4d6 necrotic damage when you inflict this curse, and it takes
       this damage again each time it fails a Constitution saving throw to end the curse.`,
-    automation: `the poisoned condition, the repeat save and the amplified damage are all handled for you.`,
+    automation: `the poisoned condition, the repeat save and the amplified damage are all handled for you. With nobody taking
+      turns there is no save to roll, so the curse also ends when the fight does, or after a minute outside one.`,
     amplified: { kind: "damage", damage: [damagePart("4d6", "necrotic")] },
     effects: [
       effect("curse-corrosion:poisoned", {
-        name: "Blood Curse of Corrosion", img: acid, key: "curse-corrosion", statuses: ["poisoned"],
+        name: "Blood Curse of Corrosion", img: acid, key: "curse-corrosion", expires: EXPIRES.save, statuses: ["poisoned"],
         description: "Poisoned. Constitution save at the end of each of its turns to end the curse.",
         changes: [saveEnds("con", "Blood Curse of Corrosion")]
       }),
       effect("curse-corrosion:amp", {
-        name: "Corrosion (Amplified)", img: acid, key: "curse-corrosion-amplified", statuses: ["poisoned"],
+        name: "Corrosion (Amplified)", img: acid, key: "curse-corrosion-amplified", expires: EXPIRES.save, statuses: ["poisoned"],
         description: "Poisoned. Constitution save at the end of each of its turns to end the curse, taking 4d6 necrotic damage on a failure.",
         changes: [saveEnds("con", "Blood Curse of Corrosion", ",damageRoll=4d6,damageType=necrotic,saveDamage=nodamage")]
       })
@@ -250,7 +251,7 @@ export default function curseDocs() {
       effect("curse-eyeless:amp", {
         name: "Blood Curse of the Eyeless", img: eyes, key: "curse-eyeless", expires: EXPIRES.targetTurnEnd,
         description: "Subtracts a hemocraft die from each of this creature's attack rolls until the end of its turn.",
-        changes: ["mwak", "rwak", "msak", "rsak"].map(t => [`system.bonuses.${t}.attack`, ADD, "-@hemocraft.die"])
+        changes: ["mwak", "rwak", "msak", "rsak"].map(t => [`system.bonuses.${t}.attack`, ADD, "-@hemocraft.die[Eyeless]"])
       })
     ]
   }));

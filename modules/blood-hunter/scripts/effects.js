@@ -6,7 +6,7 @@
  * so Times Up leaves it alone and the two never delete the same effect at once. Outside a fight it lasts for game time.
  */
 import {
-  MODES, MODULE_ID, bhFlag, createEffects, deleteEffects, escape, guarded, isBH, ownEffects, sceneTokens
+  MODES, MODULE_ID, bhFlag, createEffects, deleteEffects, escape, guarded, isBH, lastingUuid, ownEffects, pause
 } from "./core.js";
 
 /* -------------------------------------------- */
@@ -22,10 +22,10 @@ const resolve = (value, rollData) => String(value).replace(/@([a-z][\w.-]*\w)/gi
 function stamp(data, hunter, target) {
   const own = data.flags[MODULE_ID];
   const rollData = hunter.getRollData();
-  own.source = hunter.uuid;
+  own.source = lastingUuid(hunter);
   if ( !own.live ) data.changes = (data.changes ?? []).map(c => ({ ...c, value: resolve(c.value, rollData) }));
   if ( !own.expires ) return data;
-  const rounds = own.expires === "minute" ? 10 : Number(resolve(own.rounds ?? 1, rollData)) || 1;
+  const rounds = ["minute", "save"].includes(own.expires) ? 10 : Number(resolve(own.rounds ?? 1, rollData)) || 1;
   const expiry = expiryFor(own.expires, hunter, target, rounds);
   if ( expiry ) {
     own.expiry = expiry;
@@ -47,7 +47,8 @@ function endingOf(expires, hunter, target, rounds) {
     sourceNextTurnEnd: `Until the end of ${h}'s next turn.`,
     sourceNextTurnStart: `Until the start of ${h}'s next turn.`,
     targetTurnEnd: `Until the end of ${t}'s turn.`,
-    targetNextTurnEnd: `Until the end of ${t}'s next turn.`
+    targetNextTurnEnd: `Until the end of ${t}'s next turn.`,
+    save: "Until it succeeds on the saving throw, or the fight ends."
   }[expires] ?? `Lasts ${rounds} ${rounds === 1 ? "round" : "rounds"}.`;
 }
 
@@ -120,10 +121,12 @@ function expiryFor(expires, hunter, target, rounds) {
     targetTurnEnd: [target, "end", 1],
     targetNextTurnEnd: [target, "end", current === target ? 2 : 1],
     minute: [hunter, "start", 10],
+    // Not counted down. It ends on a successful save, or with the fight
+    save: [target, "save", 1],
     rounds: [hunter, "start", rounds]
   }[expires];
   const counted = isIn(combat, who) ? who : isIn(combat, hunter) ? hunter : target;
-  return { who: counted.uuid, at, count, combat: combat.id };
+  return { who: lastingUuid(counted), at, count, combat: combat.id };
 }
 
 const turnStart = [];
@@ -155,12 +158,15 @@ function turnsSince(combat, last, current) {
   return steps;
 }
 
-function* everyone(combat = null) {
+/** Creatures that may carry an effect: those in a fight and in its scenes, on the current scene, and every world actor. */
+function* everyone(combat = null, { world = !combat } = {}) {
   const seen = new Set();
+  const fighters = combat?.combatants.contents ?? [];
+  const scenes = new Set([canvas?.scene, ...fighters.map(c => game.scenes.get(c.sceneId))]);
   const actors = [
-    ...(combat?.combatants.map(c => c.actor) ?? []),
-    ...sceneTokens().map(t => t.actor),
-    ...(combat ? [] : game.actors)
+    ...fighters.map(c => c.actor),
+    ...[...scenes].flatMap(s => s?.tokens.map(t => t.actor) ?? []),
+    ...(world ? game.actors : [])
   ];
   for ( const actor of actors ) {
     if ( !actor || seen.has(actor.uuid) ) continue;
@@ -169,12 +175,12 @@ function* everyone(combat = null) {
   }
 }
 
-async function countDown(combat, uuid, at) {
+async function countDown(combat, test) {
   const over = [];
   for ( const actor of everyone(combat) ) {
     for ( const effect of actor.effects ) {
       const expiry = bhFlag(effect, "expiry");
-      if ( !expiry || (expiry.who !== uuid) || (expiry.at !== at) ) continue;
+      if ( !expiry || (expiry.at === "save") || !test(expiry) ) continue;
       if ( expiry.count <= 1 ) over.push(effect);
       else await effect.update({ [`flags.${MODULE_ID}.expiry.count`]: expiry.count - 1 });
     }
@@ -184,9 +190,14 @@ async function countDown(combat, uuid, at) {
 
 async function changeTurns(combat, steps) {
   for ( const { ended, started } of steps ) {
-    if ( ended?.actor ) await countDown(combat, ended.actor.uuid, "end");
+    if ( ended?.actor ) await countDown(combat, e => (e.at === "end") && (e.who === lastingUuid(ended.actor)));
+    // Someone who left the fight has no turns, so what waits for one goes by rounds
+    if ( ended && started && (started === combat.turns[0]) ) {
+      const present = new Set(combat.combatants.map(c => lastingUuid(c.actor)));
+      await countDown(combat, e => (e.combat === combat.id) && !present.has(e.who));
+    }
     if ( !started?.actor ) continue;
-    await countDown(combat, started.actor.uuid, "start");
+    await countDown(combat, e => (e.at === "start") && (e.who === lastingUuid(started.actor)));
     for ( const fn of turnStart ) await fn(started.actor, combat);
   }
 }
@@ -208,15 +219,18 @@ Hooks.on("combatTurnChange", (combat, prior, current) => {
   turnQueue = turnQueue.then(guarded("Turn change", () => changeTurns(combat, steps)));
 });
 
-const endAll = async test => {
+const endAll = async (test, combat = null) => {
   const over = [];
-  for ( const actor of everyone() ) over.push(...actor.effects.filter(test));
+  for ( const actor of everyone(combat, { world: true }) ) over.push(...actor.effects.filter(test));
   await deleteEffects(over);
 };
 
 Hooks.on("deleteCombat", guarded("Combat end", async combat => {
   places.delete(combat.id);
-  if ( game.user.isActiveGM ) await endAll(e => bhFlag(e, "expiry")?.combat === combat.id);
+  if ( !game.user.isActiveGM ) return;
+  // Tokens are often cleared away along with the fight, so let those go first
+  await pause(150);
+  await endAll(e => bhFlag(e, "expiry")?.combat === combat.id, combat);
 }));
 
 /**

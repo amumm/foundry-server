@@ -2,8 +2,8 @@
  * Order of the Lycan: hybrid form, its art, Lycan Regeneration and Bloodlust.
  */
 import {
-  MODULE_ID, afterUse, beforeUse, bhFlag, bhLevel, confirm, deleteEffects, distanceBetween, escape, feature, guarded, hasFeature,
-  heal, isBH, list, nameOf, report, say, sayLine, sceneTokens, setting, targets, tokenFor, wearingHeavyArmor
+  MODULE_ID, afterUse, beforeUse, belowHalf, bhFlag, bhLevel, confirm, deleteEffects, distanceBetween, escape, feature, guarded, hasFeature,
+  heal, isBH, list, nameOf, report, say, sayLine, sceneTokens, setting, targets, tokenFor, tokensOf, wearingHeavyArmor
 } from "./core.js";
 import { isHybrid, isHybridEffect, lycanData } from "./data.js";
 import { applyEffect, onTurnStart } from "./effects.js";
@@ -69,6 +69,12 @@ const revertIfDown = async actor => {
 Hooks.on("updateActor", guarded("Reverting at 0 hit points", async (actor, changes, options, userId) => {
   if ( (userId !== game.user.id) || (foundry.utils.getProperty(changes, "system.attributes.hp.value") !== 0) ) return;
   await revertIfDown(actor);
+}));
+
+// Put to sleep or marked as dead while hit points are left
+Hooks.on("createActiveEffect", guarded("Reverting when unconscious", async (effect, options, userId) => {
+  if ( (userId !== game.user.id) || !(effect.parent instanceof Actor) || !["unconscious", "dead"].some(s => effect.statuses.has(s)) ) return;
+  await revertIfDown(effect.parent);
 }));
 
 /** A rite on the lycan's unarmed strikes only works in hybrid form, so it waits while they are reverted. */
@@ -182,7 +188,7 @@ async function applyHybridArt(actor, form) {
   if ( tokenSrc ) update["prototypeToken.texture.src"] = tokenSrc;
   await actor.update(update);
   if ( tokenSrc ) {
-    for ( const token of actor.getActiveTokens(false, true) ) {
+    for ( const token of tokensOf(actor) ) {
       if ( token.isOwner && (token.texture.src !== tokenSrc) ) await token.update({ "texture.src": tokenSrc });
     }
   }
@@ -231,9 +237,6 @@ export async function configureHybridForms(actor) {
 /* -------------------------------------------- */
 /*  Start of the turn                           */
 /* -------------------------------------------- */
-
-const belowHalf = actor => (actor.system.attributes.hp.value >= 1)
-  && (actor.system.attributes.hp.value < (actor.system.attributes.hp.max / 2));
 
 onTurnStart(async actor => {
   if ( !isBH(actor) || !isHybrid(actor) ) return;

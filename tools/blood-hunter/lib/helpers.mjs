@@ -88,7 +88,9 @@ export const EXPIRES = {
   targetTurnEnd: "targetTurnEnd",
   targetNextTurnEnd: "targetNextTurnEnd",
   minute: "minute",
-  rounds: "rounds"
+  rounds: "rounds",
+  /** Until the target makes its save. Ends with the fight, or after a minute outside one, as nobody takes turns then. */
+  save: "save"
 };
 
 /** Changes that take away every kind of movement. */

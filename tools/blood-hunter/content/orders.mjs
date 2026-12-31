@@ -539,17 +539,17 @@ const PATRONS = [
     focus: `While you have an active crimson rite, you can use a bonus action and one use of your Blood Maledict to heal a
       creature you can see within 60 feet of you. It regains hit points equal to one roll of your hemocraft die plus your
       Hemocraft modifier (minimum of +1).`,
-    automation: "target the creature, then use <strong>Celestial Healing</strong>.",
+    automation: "target the creature, then use <strong>Celestial Healing</strong>. With nobody targeted you're asked who to heal.",
     activities: [healActivity("patron-celestial:heal", {
       name: "Celestial Healing", activation: "bonus", activationCondition: RITE_ACTIVE, consume: [useMaledict()],
-      target: targetCreature(), rng: range(60), formula: `${HEMO_DIE} + ${HEMO_MOD}`, ...onHunter({ needsRite: true })
+      target: targetCreature(), rng: range(60), formula: `${HEMO_DIE} + ${HEMO_MOD}`, ...onHunter({ needsRite: true, hemocraftDie: true })
     })]
   },
   {
     slug: "fathomless", name: "The Fathomless", revealed: "gust-of-wind", unsealed: "lightning-bolt",
-    focus: `You can breathe underwater. Once on each of your turns when you hit a creature with a weapon that has an active
+    focus: `You can breathe underwater. Once per turn when you hit a creature with a weapon that has an active
       crimson rite, you can reduce its speed by 10 feet until the start of your next turn.`,
-    automation: "the target is slowed the first time you hit with a rite weapon on your turn.",
+    automation: "the target is slowed the first time you hit with a rite weapon each turn.",
     effects: [effect("patron-fathomless:slow", {
       name: "Rite Focus: Fathomless Grasp", img: "icons/magic/water/wave-water-blue.webp", key: "fathomless-slow",
       expires: EXPIRES.sourceNextTurnStart, description: "Speed reduced by 10 feet."
@@ -590,7 +590,7 @@ const PATRONS = [
     slug: "hexblade", name: "The Hexblade", revealed: "branding-smite", unsealed: "blink",
     focus: `While you have an active crimson rite, when you target a creature with a blood curse, your next attack that hits
       the cursed creature deals extra damage equal to your proficiency bonus.`,
-    automation: "the extra damage is added to your next hit on the creature.",
+    automation: "the extra damage is added to your next hit on the creature while the curse lasts.",
     effects: [effect("patron-hexblade:cursed", {
       name: "Rite Focus: Hexblade's Curse", img: "icons/skills/melee/strike-slashes-orange.webp", key: "hexblade-curse",
       expires: EXPIRES.minute, description: "The blood hunter's next hit deals extra damage equal to their proficiency bonus."
@@ -617,7 +617,7 @@ const PATRONS = [
     automation: "the healing is rolled when you drop a hostile creature. Use <strong>Undying Vigor</strong> if you need it by hand.",
     activities: [healActivity("patron-undying:heal", {
       name: "Undying Vigor", activation: "special", activationCondition: "You reduce a hostile creature to 0 hit points with a rite active",
-      target: targetSelf(), formula: HEMO_DIE, ...onHunter({ needsRite: true })
+      target: targetSelf(), formula: HEMO_DIE, ...onHunter({ needsRite: true, hemocraftDie: true })
     })]
   }
 ];
