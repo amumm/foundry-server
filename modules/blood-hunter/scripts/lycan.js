@@ -268,8 +268,8 @@ async function rollBloodlust(actor) {
   const cause = actor.statuses.has("concentrating") ? "concentrating" : isRaging(actor) ? "raging" : null;
   let failed = !!cause;
   if ( !cause ) {
-    const advantage = !!bhFlag(actor, "brandVoracious");
-    const rolls = await actor.rollSavingThrow({ ability: "wis", target: 8, advantage }, { configure: false });
+    const roll = bhFlag(actor, "brandVoracious") ? { bloodHunterMode: "advantage" } : {};
+    const rolls = await actor.rollSavingThrow({ ability: "wis", target: 8, ...roll }, { configure: false });
     failed = (rolls?.[0]?.total ?? 0) < 8;
   }
   if ( !failed ) return sayLine(actor, "Bloodlust", `${escape(actor.name)} keeps control.`);

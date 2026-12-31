@@ -672,10 +672,12 @@ function reachOf(activity) {
   return Math.max(5, reach);
 }
 
-/** The fastest a fallen creature can move, by whatever way. That falling made it unconscious or prone doesn't slow it down. */
-function bestSpeed({ system, statuses, _source }) {
+/** The fastest a fallen creature can move, by whatever way. That falling made it unconscious or prone doesn't hold it, a curse does. */
+function bestSpeed(actor) {
+  const { system, statuses, _source } = actor;
   const { movement = {} } = system.attributes ?? {};
-  const held = ["grappled", "paralyzed", "petrified", "restrained"].some(s => statuses.has(s));
+  const held = ["grappled", "paralyzed", "petrified", "restrained"].some(s => statuses.has(s))
+    || actor.appliedEffects.some(e => e.changes.some(c => /^system\.attributes\.movement\.(walk|all)$/.test(c.key) && /^\*?0$/.test(c.value)));
   const fell = !held && ["unconscious", "prone"].some(s => statuses.has(s));
   const speeds = fell ? [movement.fromSpecies, _source.system.attributes?.movement] : [movement];
   return Math.max(0, ...speeds.flatMap(s => Object.keys(CONFIG.DND5E.movementTypes).map(type => Number(s?.[type]) || 0)));

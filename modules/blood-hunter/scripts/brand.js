@@ -4,7 +4,7 @@
 import {
   BH_CLASS, MODES, MODULE_ID, afterUse, aim, asGM, asPlayerOf, ask, autoUse, beforeUse, bhFlag, checksSaves, confirm, cureEffects,
   damageRolled, dealDamage, dealtFor, deleteEffects, distanceBetween, escape, feature, guarded, hasFeature, hemocraft, isBH, lacksGM,
-  midiConfig, named, nameOf, ownActivity, ownEffects, pickTarget, remote, report, riteOn, sayLine, sceneTokens, sees, struck, tokenFor, useActivity
+  midiConfig, named, nameOf, ownActivity, ownEffects, pickTarget, remote, report, riteOn, sayLine, sceneTokens, sees, setRollMode, struck, tokenFor, useActivity
 } from "./core.js";
 import { isHybrid } from "./data.js";
 import { applyEffect, hasEffect, hunterOf } from "./effects.js";
@@ -371,10 +371,7 @@ Hooks.on("dnd5e.preRollSavingThrowV2", config => {
     const id = config.event?.target?.closest?.("[data-message-id]")?.dataset.messageId;
     const activity = game.messages.get(id)?.getAssociatedActivity?.();
     if ( !activity || !config.subject ) return;
-    for ( const mode of Object.keys(saveModes(config.subject, activity)) ) {
-      config[mode] = true;
-      for ( const roll of config.rolls ?? [] ) (roll.options ??= {})[mode] = true;
-    }
+    for ( const mode of Object.keys(saveModes(config.subject, activity)) ) setRollMode(config, mode);
   } catch(err) {
     report("Could not check the save", err);
   }

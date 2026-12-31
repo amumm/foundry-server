@@ -152,11 +152,29 @@ Hooks.on("midi-qol.preAttackRoll", workflow => {
 
 /** Give a d20 test advantage or disadvantage. Set on the roll itself, because Midi-QOL replaces what the process is told. */
 export function setRollMode(config, mode) {
+  (config.bloodHunterModes ??= {})[mode] = true;
   config[mode] = true;
   config.rolls ??= [{}];
   if ( !config.rolls.length ) config.rolls.push({});
   for ( const roll of config.rolls ) roll.options = { ...(roll.options ?? {}), [mode]: true };
 }
+
+Hooks.on("dnd5e.preRollD20Test", (config, dialog) => {
+  // For a roll this module makes. Told "advantage" from the start, Midi-QOL wouldn't look for disadvantage on the creature.
+  if ( config.bloodHunterMode ) setRollMode(config, config.bloodHunterMode);
+  if ( !config.bloodHunterModes ) return;
+  // Midi-QOL may have picked the button that the roll window proposes before the mode was set
+  const [up, down] = ["advantage", "disadvantage"].map(mode => !!config[mode] || config.rolls.some(r => r.options?.[mode]));
+  dialog.options ??= {};
+  dialog.options.defaultButton = up === down ? "normal" : up ? "advantage" : "disadvantage";
+});
+
+// If a creature's own effects give just one of the two on a skill, Midi-QOL lets only that count. With the other from here they cancel.
+Hooks.on("dnd5e.postBuildD20TestRollConfig", ({ bloodHunterModes: modes }, { options }) => {
+  const { ADVANTAGE, DISADVANTAGE, NORMAL } = CONFIG.Dice.D20Roll.ADV_MODE;
+  const now = options?.advantageMode;
+  if ( (modes?.advantage && (now === DISADVANTAGE)) || (modes?.disadvantage && (now === ADVANTAGE)) ) options.advantageMode = NORMAL;
+});
 
 /* -------------------------------------------- */
 /*  Steps of using something                    */

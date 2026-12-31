@@ -206,6 +206,7 @@ afterUse(async workflow => {
     if ( !skill ) return;
   }
   await sayLine(actor, check.title, `${escape(actor.name)} ${check.text}, with advantage.`);
-  if ( skill === "int" ) await actor.rollAbilityCheck({ ability: "int", advantage: true }, { configure: false });
-  else await actor.rollSkill({ skill, advantage: true }, { configure: false });
+  const roll = { bloodHunterMode: "advantage" };
+  if ( skill === "int" ) await actor.rollAbilityCheck({ ability: "int", ...roll }, { configure: false });
+  else await actor.rollSkill({ skill, ...roll }, { configure: false });
 });
