@@ -672,6 +672,15 @@ function reachOf(activity) {
   return Math.max(5, reach);
 }
 
+/** The fastest a fallen creature can move, by whatever way. That falling made it unconscious or prone doesn't slow it down. */
+function bestSpeed({ system, statuses, _source }) {
+  const { movement = {} } = system.attributes ?? {};
+  const held = ["grappled", "paralyzed", "petrified", "restrained"].some(s => statuses.has(s));
+  const fell = !held && ["unconscious", "prone"].some(s => statuses.has(s));
+  const speeds = fell ? [movement.fromSpecies, _source.system.attributes?.movement] : [movement];
+  return Math.max(0, ...speeds.flatMap(s => Object.keys(CONFIG.DND5E.movementTypes).map(type => Number(s?.[type]) || 0)));
+}
+
 /** Choose what a fallen creature attacks with, and whom. Resolves to null if there is nothing to do or the player backs out. */
 async function planPuppet(hunter, token, amplified) {
   const attacks = attacksOf(token.actor);
@@ -686,8 +695,7 @@ async function planPuppet(hunter, token, amplified) {
   })));
   if ( !uuid ) return null;
   const attack = attacks.find(a => a.uuid === uuid);
-  const speed = token.actor.system.attributes?.movement?.walk ?? 30;
-  const move = amplified ? Math.floor(speed / 2) : 0;
+  const move = amplified ? Math.floor(bestSpeed(token.actor) / 2) : 0;
   const reach = reachOf(attack);
   const victims = sceneTokens().filter(t => (t !== token) && !t.document.hidden && (distanceBetween(token, t) <= (reach + move))
     && (t.actor.system.attributes?.hp?.value > 0))

@@ -253,7 +253,7 @@ const staysPut = (hunter, token) => sayLine(hunter, "Brand of Tethering",
 /* -------------------------------------------- */
 
 // By the names of the 2014 and 2024 effects. An illusion that torments the creature, such as Phantasmal Force, isn't one it benefits from.
-const ILLUSIONS = /invisib|disguise|(?<!seeing )illusion|seeming|changed appearance|mirror image|^duplicate [a-c]$|^masked$|\bblur(red)?\b/i;
+const ILLUSIONS = /(?<!see )invisib|disguise|(?<!seeing )illusion|seeming|changed appearance|mirror image|^duplicate [a-c]$|^masked$|\bblur(red)?\b/i;
 const isIllusion = effect => effect.statuses.has("invisible") || ILLUSIONS.test(effect.name);
 const isTransformed = actor => !!actor.isPolymorphed || !!actor.getFlag("dnd5e", "isPolymorphed");
 
