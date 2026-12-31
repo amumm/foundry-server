@@ -71,7 +71,10 @@ afterUse(async workflow => {
   const profile = activity?.effects[0]?._id;
   // Foundry forgets an effect on a weapon that an unlinked token still shares with its actor, so give the token its own copy
   if ( workflow.actor.isToken ) await weapon.setFlag(MODULE_ID, "ownCopy", true);
-  if ( profile ) await activity.applyEnchantment(profile, weapon, { chatMessage: workflow.chatCard, strict: false });
+  if ( !profile ) return;
+  // Before the new one, or the chat card names the weapon with both
+  await clearRites(workflow.actor, [weapon]);
+  await activity.applyEnchantment(profile, weapon, { chatMessage: workflow.chatCard, strict: false });
 });
 
 /** A weapon holds one rite at a time. */

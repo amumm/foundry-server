@@ -1,5 +1,6 @@
 /**
- * How a blood hunter's attack and damage look in chat: one total each, and under it a line for everything that went into it.
+ * How a blood hunter's cards and rolls look in chat. Attack and damage get one total each, and under it a line for everything
+ * that went into it. The style sheet does the rest.
  *
  * Midi-QOL gives bonus damage such as Feral Might a block and a total of its own. This only changes what is shown. When
  * something isn't as expected, or this user isn't meant to see it, Midi-QOL's own version stays.
@@ -18,6 +19,8 @@ const RITE_IN_NAME = /\s*\((Rite of [^)]+)\)/;
 const { Die, NumericTerm, OperatorTerm } = foundry.dice.terms;
 const purpose = roll => roll.options?.["midi-qol"]?.rollType;
 const sum = numbers => numbers.reduce((total, n) => total + n, 0);
+const typeOf = type => CONFIG.DND5E.damageTypes[type] ?? CONFIG.DND5E.healingTypes[type];
+const isHealing = type => type in CONFIG.DND5E.healingTypes;
 
 /** The things a roll adds up, or null when it does more than adding and subtracting. */
 function partsOf(roll) {
@@ -62,10 +65,12 @@ function damageRows(rolls, { name, rite, item, attack }) {
   const known = (attack ?? []).filter(row => row.number && !row.ours && (row.flavor !== "Proficiency"));
   const rows = [];
   for ( const roll of rolls ) {
-    const parts = partsOf(roll);
+    // Without dice, a calculation is one number: the feature's own
+    const fixed = !roll.dice.length && (roll === own[0]);
+    const parts = fixed ? [{ value: roll.total, flavor: "" }] : partsOf(roll);
     if ( !parts ) return null;
     const { type } = roll.options;
-    const typeLabel = CONFIG.DND5E.damageTypes[type]?.label ?? "Damage";
+    const typeLabel = typeOf(type)?.label ?? "Damage";
     for ( const part of parts ) {
       const row = { ...part, label: part.flavor || typeLabel };
       if ( !own.includes(roll) ) row.ours = true;
@@ -98,7 +103,7 @@ function byType(rolls) {
 
 /** Color what belongs to a damage type like dnd5e does. The style sheet blends it with the text color. */
 function tint(element, type) {
-  const { color, isPhysical } = CONFIG.DND5E.damageTypes[type] ?? {};
+  const { color, isPhysical } = typeOf(type) ?? {};
   if ( !color || isPhysical ) return;
   element.classList.add("tinted");
   element.style.setProperty("--blood-hunter-tint", color.css ?? String(color));
@@ -120,7 +125,7 @@ function drawSection({ title, total, unit = "", badge = "", rows, types = [], ex
   head.setAttribute("aria-expanded", "true");
   const body = el("div", "rows", ...rows.map(drawPart));
   if ( types.length > 1 ) body.append(el("div", "types", ...types.map(({ type, total }) => {
-    const tile = el("span", "type", el("span", "", CONFIG.DND5E.damageTypes[type]?.label ?? type), el("strong", "", String(total)));
+    const tile = el("span", "type", el("span", "", typeOf(type)?.label ?? type), el("strong", "", String(total)));
     tint(tile, type);
     return tile;
   })));
@@ -186,7 +191,7 @@ function redrawDamage(message, html, attack) {
   const rolls = message.rolls.filter(r => ["defaultDamage", "bonusDamage"].includes(purpose(r)));
   const own = rolls.filter(r => purpose(r) === "defaultDamage");
   const bonus = rolls.filter(r => purpose(r) === "bonusDamage");
-  if ( !section || !own.length || rolls.some(r => !(r.options.type in CONFIG.DND5E.damageTypes)) ) return;
+  if ( !section || !own.length || rolls.some(r => !typeOf(r.options.type)) ) return;
 
   const blocks = [...html.querySelectorAll(".midi-damage-roll")];
   const bonusSection = html.querySelector(".midi-qol-bonus-damage-roll");
@@ -199,8 +204,8 @@ function redrawDamage(message, html, attack) {
   if ( !rows ) return;
   const types = byType(all);
   const drawn = drawSection({
-    title: "Damage", total: sum(all.map(r => r.total)), rows, types,
-    unit: types.length === 1 ? CONFIG.DND5E.damageTypes[types[0].type].label.toLowerCase() : ""
+    title: types.every(t => isHealing(t.type)) ? "Healing" : "Damage", total: sum(all.map(r => r.total)), rows, types,
+    unit: (types.length > 1) || (types[0].type === "healing") ? "" : typeOf(types[0].type).label.toLowerCase()
   });
   section.querySelector(".midi-roll-label")?.remove();
   blocks[0].replaceWith(drawn);
@@ -208,12 +213,33 @@ function redrawDamage(message, html, attack) {
   if ( bonus.length ) bonusSection.remove();
 }
 
+/* -------------------------------------------- */
+/*  Everything else                             */
+/* -------------------------------------------- */
+
+/** A feature's card says "Self" twice when that is both its range and its target. */
+function dropRepeats(pills) {
+  const seen = new Set();
+  for ( const pill of pills ) {
+    const text = pill.textContent.trim();
+    if ( seen.has(text) ) pill.remove();
+    seen.add(text);
+  }
+}
+
 // Midi-QOL draws the damage again after Foundry's own hook, so this waits for the system's
 Hooks.on("dnd5e.renderChatMessage", (message, html) => {
   try {
-    if ( !message.rolls?.length || !html.querySelector(".midi-results") || !isBH(message.getAssociatedActor?.()) ) return;
-    redrawDamage(message, html, redrawAttack(message, html));
+    if ( !isBH(message.getAssociatedActor?.()) ) return;
+    const card = html.querySelector(".chat-card");
+    if ( card ) {
+      card.classList.add("blood-hunter-item");
+      dropRepeats(card.querySelectorAll(".card-footer > .pill"));
+    }
+    // Saves, checks and initiative. The module's own rolls are a card already
+    else if ( message.rolls?.length ) html.querySelector(".message-content:has(> .dice-roll)")?.classList.add("blood-hunter-plain");
+    if ( message.rolls?.length && html.querySelector(".midi-results") ) redrawDamage(message, html, redrawAttack(message, html));
   } catch(err) {
-    report("Drawing an attack in chat failed", err);
+    report("Drawing a card in chat failed", err);
   }
 });
