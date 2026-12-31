@@ -145,7 +145,9 @@ async function offerBrand(hunter, hurt, answered) {
 /** Tokens that took damage from a workflow. Relies on the dice alone when Midi-QOL didn't work out the damage. */
 export function hurtBy(workflow) {
   if ( workflow.damageList?.length ) {
-    return workflow.damageList.filter(d => (d.hpDamage > 0) || (d.tempDamage > 0))
+    // Damage that was rolled after a miss is listed as well
+    const landed = d => d.wasHit || (midiConfig().autoCheckHit === "none");
+    return workflow.damageList.filter(d => landed(d) && ((d.hpDamage > 0) || (d.tempDamage > 0)))
       .map(d => fromUuidSync(d.targetUuid ?? d.tokenUuid ?? "")?.object).filter(t => t?.actor);
   }
   if ( !damageRolled(workflow) ) return [];

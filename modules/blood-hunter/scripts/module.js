@@ -2,7 +2,7 @@
  * Blood Hunter for dnd5e with Midi-QOL. Each file next to this one handles one part of the class; importing them
  * registers their hooks.
  */
-import { hasFeature, isBH } from "./core.js";
+import { hasFeature, isBH, wrapUse } from "./core.js";
 import { configureSystem, wrapActorData, wrapGetRollData } from "./data.js";
 import "./effects.js";
 import { damageBonus } from "./dice.js";
@@ -30,6 +30,9 @@ Hooks.once("init", () => {
   wrapUnarmedAbilities();
   wrapChoices();
 });
+
+// Midi-QOL has put its own activities in place by now
+Hooks.once("ready", wrapUse);
 
 Hooks.on("getHeaderControlsActorSheetV2", (app, controls) => {
   const actor = app.document;

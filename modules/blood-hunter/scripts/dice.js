@@ -256,6 +256,8 @@ Hooks.on("midi-qol.DamageRollComplete", guarded("Rite dice", async workflow => {
   const actor = workflow.actor;
   const rite = isBH(actor) && workflow.activity?.attack && (workflow.item?.type === "weapon") ? riteOn(workflow.item) : null;
   if ( !rite || !workflow.damageRolls?.length ) return;
+  // Damage can be set to roll after a miss as well
+  if ( workflow.targets?.size && !struck(workflow).length ) return;
   const { faces } = hemocraft(actor);
   const dice = hemocraftDice(workflow, rite, faces);
   if ( !dice.length ) return;
@@ -292,7 +294,9 @@ afterUse(async workflow => {
   if ( !isBH(actor) || !workflow.isCritical || !riteOn(workflow.item) || !struck(workflow).length ) return;
   if ( !hasFeature(actor, "sanguine-mastery") || !damageRolled(workflow) ) return;
   const maledict = feature(actor, "blood-maledict");
-  const { spent } = maledict?.system.uses ?? {};
+  const { spent: used, max } = maledict?.system.uses ?? {};
+  // The maximum can have dropped below what was spent, when a Vermillion mutagen wore off
+  const spent = Math.min(used, max);
   if ( !(spent > 0) ) return;
   await maledict.update({ "system.uses.spent": spent - 1 });
   await sayLine(actor, "Sanguine Mastery", `${escape(actor.name)}'s critical hit gives back a use of Blood Maledict.`);

@@ -208,7 +208,15 @@ beforeUse(async (activity, { token, config, workflow }) => {
   const name = escape(nameOf(target));
   const problems = [];
   const distance = Math.round(distanceBetween(token, target));
-  if ( token && (distance > RANGE) ) problems.push(`${name} is ${distance} feet away and curses reach ${RANGE} feet.`);
+  if ( token && (distance > RANGE) ) {
+    const tooFar = `is ${distance} feet away and curses reach ${RANGE} feet.`;
+    // Midi-QOL is set to refuse it, so there is nothing to ask
+    if ( (midiConfig().optionalRules?.checkRange ?? "none") !== "none" ) {
+      ui.notifications.warn(`${nameOf(target)} ${tooFar}`);
+      return false;
+    }
+    problems.push(`${name} ${tooFar}`);
+  }
   const obstacle = OBSTACLES[slug]?.(target.actor, amplified);
   if ( obstacle ) problems.push(`${name} ${obstacle}`);
   if ( !amplified && replaces(slug).length && EFFECTS[slug].amplified.some(key => hasEffect(target.actor, key, hunter)) ) {

@@ -182,11 +182,21 @@ Hooks.on("midi-qol.preTargeting", async ({ activity, token, config, dialog }) =>
 });
 
 Hooks.on("midi-qol.preAbort", workflow => returnTargets(workflow));
-// The system asked what to spend. There is no word from Midi-QOL when that is called off, but no card appears either
-Hooks.on("closeActivityUsageDialog", async () => {
-  await pause(500);
-  for ( const workflow of [...borrowed.keys()] ) if ( !workflow.itemCardUuid ) returnTargets(workflow);
-});
+
+/** A use that is refused or called off before it plays out resolves to nothing, without a word from Midi-QOL. */
+export function wrapUse() {
+  for ( const type of ["heal", "save", "utility"] ) {
+    libWrapper.register(MODULE_ID, `CONFIG.DND5E.activityTypes.${type}.documentClass.prototype.use`, async function(wrapped, usage = {}, ...args) {
+      let results;
+      try {
+        results = await wrapped(usage, ...args);
+        return results;
+      } finally {
+        if ( !results ) returnTargets(usage.workflow);
+      }
+    }, "WRAPPER");
+  }
+}
 
 Hooks.on("midi-qol.RollComplete", async workflow => {
   returnTargets(workflow);
@@ -263,8 +273,8 @@ function returnTargets(workflow) {
   if ( !lent ) return;
   borrowed.delete(workflow);
   const now = targets();
-  // Someone else is targeted by now, or nobody
-  if ( !now.length || !now.every(t => lent.used.includes(t)) ) return;
+  // The player has targeted someone else by now, or let go of whoever it was
+  if ( !now.every(t => lent.used.includes(t)) || (!now.length && lent.used.some(t => canvas.tokens.get(t.id))) ) return;
   canvas.tokens.setTargets(lent.before.filter(t => canvas.tokens.get(t.id)).map(t => t.id), { mode: "replace" });
 }
 
