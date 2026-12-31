@@ -3,7 +3,7 @@
  * registers their hooks.
  */
 import { hasFeature, isBH } from "./core.js";
-import { configureSystem, wrapGetRollData } from "./data.js";
+import { configureSystem, wrapActorData, wrapGetRollData } from "./data.js";
 import "./effects.js";
 import { damageBonus } from "./dice.js";
 import { wrapAttackData, wrapUnarmedAbilities } from "./rolls.js";
@@ -16,6 +16,7 @@ import "./mutant.js";
 import "./profane.js";
 import { registerSettings } from "./settings.js";
 import { syncActor } from "./sync.js";
+import { wrapChoices } from "./choices.js";
 
 /** Midi-QOL calls damageBonus by this name from the Hunter's Bane effect. The rest is for macros. */
 globalThis.BloodHunter = { applyBrand, clearRites, configureHybridForms, damageBonus, syncActor };
@@ -23,9 +24,11 @@ globalThis.BloodHunter = { applyBrand, clearRites, configureHybridForms, damageB
 Hooks.once("init", () => {
   configureSystem();
   registerSettings();
+  wrapActorData();
   wrapGetRollData();
   wrapAttackData();
   wrapUnarmedAbilities();
+  wrapChoices();
 });
 
 Hooks.on("getHeaderControlsActorSheetV2", (app, controls) => {

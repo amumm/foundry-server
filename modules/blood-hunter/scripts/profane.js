@@ -3,7 +3,7 @@
  */
 import {
   MODES, MODULE_ID, afterUse, aim, asPlayerOf, ask, attackWith, autoUse, beforeUse, bhFlag, confirm, deleteEffects, distanceBetween,
-  escape, feature, guarded, hasActiveRite, hasFeature, heal, hemocraft, isBH, isEnemy, midiConfig, nameOf, ownActivity, ownEffects, pickCreatures,
+  escape, feature, guarded, hasActiveRite, hasFeature, heal, hemocraft, isBH, isCondition, isEnemy, midiConfig, nameOf, ownActivity, ownEffects, pause, pickCreatures,
   pickTarget, reactionTimeout, remote, riteOn, sceneTokens, setting, struck, tokenFor, turnKey, useActivity
 } from "./core.js";
 import { canReact, onCursed } from "./curses.js";
@@ -50,7 +50,10 @@ afterUse(async workflow => {
   if ( !isBH(hunter) || !workflow.activity?.attack || !riteOn(workflow.item) ) return;
 
   const archfey = patron(hunter, "archfey");
-  if ( archfey ) for ( const token of hurtBy(workflow).filter(alive) ) await applyEffect(hunter, archfey, "archfey-glow", token.actor);
+  if ( archfey ) for ( const { actor } of hurtBy(workflow).filter(alive) ) {
+    const revealed = isMarkedInvisible(actor) || ownEffects(actor, "archfey-glow").some(e => bhFlag(e, "revealed"));
+    await applyEffect(hunter, archfey, "archfey-glow", actor, { flags: { revealed } });
+  }
 
   const fathomless = patron(hunter, "fathomless");
   const [target] = struck(workflow).filter(alive);
@@ -64,6 +67,22 @@ afterUse(async workflow => {
     await applyEffect(hunter, fathomless, "fathomless-slow", target.actor, { changes });
   }
 });
+
+/** Invisible because someone set the condition on it, not because of an effect that would bring the condition back. */
+function isMarkedInvisible(actor) {
+  const causes = actor.effects.filter(e => !e.disabled && e.statuses.has("invisible"));
+  return causes.length > 0 && causes.every(isCondition);
+}
+
+// The glow makes a creature immune to being invisible, which removes the condition. Give it back when the glow ends.
+Hooks.on("deleteActiveEffect", guarded("The Archfey's glow ending", async (effect, options, userId) => {
+  const actor = effect.parent;
+  if ( (userId !== game.user.id) || !(actor instanceof Actor) || !bhFlag(effect, "revealed") ) return;
+  // A new hit replaces the glow
+  await pause(500);
+  if ( hasEffect(actor, "archfey-glow") || actor.statuses.has("invisible") || !(actor.system.attributes?.hp?.value > 0) ) return;
+  await actor.toggleStatusEffect("invisible", { active: true });
+}));
 
 /* -------------------------------------------- */
 /*  Critical hits: the Great Old One            */

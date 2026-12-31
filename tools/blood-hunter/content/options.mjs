@@ -48,6 +48,9 @@ export default function optionDocs() {
     description: html(`
       When you are wielding a melee weapon in one hand and no other weapons, you gain a +2 bonus to damage rolls with
       that weapon.
+
+      <p><em>Automation:</em> the bonus is added while no other weapon is marked as equipped. Two-handed weapons, such as
+      a longbow, don't count, as you can't hold one at the same time.</p>
     `),
     effects: [effect("fs-dueling", {
       name: "Dueling",

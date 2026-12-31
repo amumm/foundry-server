@@ -151,10 +151,11 @@ Hooks.on("dnd5e.preRollDamageV2", config => {
 const MELEE_TYPES = ["simpleM", "martialM"];
 const attackModeOf = workflow => workflow.attackMode ?? workflow.attackRoll?.options?.attackMode ?? "";
 
-/** Whether Dueling applies: a melee weapon in one hand and no other weapon. */
+/** Whether Dueling applies: a melee weapon in one hand and no other weapon. One that takes two hands must be on the back. */
 function isDueling(actor, item, mode) {
   if ( !MELEE_TYPES.includes(item.system.type?.value) || item.system.properties?.has("two") || (mode === "twoHanded") ) return false;
   return !actor.items.some(i => (i.type === "weapon") && (i.id !== item.id) && i.system.equipped
+    && !i.system.properties?.has("two")
     && ["simpleM", "martialM", "simpleR", "martialR", "improv"].includes(i.system.type?.value));
 }
 

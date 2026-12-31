@@ -149,12 +149,16 @@ export function giveAdvantage(config) {
 
 const before = [];
 const after = [];
+const afterAll = [];
 
 /** Run before an activity is used, before anything is spent. Return false to call it off. */
 export const beforeUse = fn => before.push(fn);
 
-/** Run once an activity has played out. These run one after the other so their questions don't overlap. */
-export const afterUse = fn => after.push(fn);
+/**
+ * Run once an activity has played out. These run one after the other so their questions don't overlap.
+ * With "last" it runs after the others, and nothing waits for it.
+ */
+export const afterUse = (fn, { last = false } = {}) => (last ? afterAll : after).push(fn);
 
 Hooks.on("midi-qol.preTargeting", async ({ activity, token, config }) => {
   for ( const fn of before ) {
@@ -174,6 +178,7 @@ Hooks.on("midi-qol.RollComplete", async workflow => {
       report("A step after use failed", err);
     }
   }
+  for ( const fn of afterAll ) Promise.resolve(fn(workflow)).catch(err => report("A step after use failed", err));
 });
 
 /** Leave a note for the steps that follow in the same use. */
@@ -399,6 +404,13 @@ export async function asGM(name, ...args) {
   return socket.executeAsGM(name, ...args);
 }
 
+/** Whether something can't be used on these tokens for want of a GM. Says so, for a check before anything is spent. */
+export function lacksGM(tokens) {
+  if ( game.users.activeGM || tokens.every(t => t.actor?.isOwner) ) return false;
+  ui.notifications.warn("A GM needs to be connected before you can use this on a creature you don't control.");
+  return true;
+}
+
 /** Run something for the person playing a character, giving up after the reaction timer. */
 export async function asPlayerOf(actor, name, ...args) {
   const user = playerOf(actor);
@@ -456,7 +468,7 @@ async function removeQuietly(effect) {
 }
 
 /** The plain condition effects the system and DAE keep in step with an actor's other effects and immunities. */
-const isCondition = effect => /^dnd5e[a-z]+0*$/i.test(effect.id);
+export const isCondition = effect => /^dnd5e[a-z]+0*$/i.test(effect.id);
 
 /** Names for a chat line. A condition isn't named next to the effect that causes it. */
 export function named(effects) {
@@ -491,6 +503,10 @@ export async function updateEffect(effect, changes) {
   return asGM("updateEffect", effect.uuid, changes);
 }
 
+/** What damage dealt by this module was for, by workflow. Midi-QOL doesn't keep the flavor it is given. */
+const dealt = new WeakMap();
+export const dealtFor = workflow => dealt.get(workflow) ?? null;
+
 /**
  * Deal damage through Midi-QOL, so it is applied or shown the way the table has Midi-QOL set up. Resolves once that is
  * done, because Midi-QOL loses one of two amounts dealt to the same creature at the same time.
@@ -504,6 +520,7 @@ export async function dealDamage(source, targetToken, formula, type, title) {
   workflow = new MidiQOL.DamageOnlyWorkflow(source, tokenFor(source), roll.total, type, [targetToken], roll, {
     flavor: title, itemCardUuid: "new"
   });
+  dealt.set(workflow, title);
   await Promise.race([done, pause(5000)]);
   Hooks.off("midi-qol.RollComplete", hook);
   return workflow;

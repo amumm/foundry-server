@@ -3,7 +3,7 @@
  */
 import {
   MODULE_ID, afterUse, beforeUse, bhFlag, choose, createEffects, deleteEffects, escape, guarded, hasActiveRite,
-  hasFeature, isBH, lastingUuid, note, ownEffects, riteOn, riteWeapons, sayLine, tokensOf
+  hasFeature, isBH, lastingUuid, note, ownEffects, report, riteOn, riteWeapons, sayLine, tokensOf, useActivity
 } from "./core.js";
 import { isHybrid } from "./data.js";
 
@@ -22,6 +22,22 @@ function weaponsInHand(actor) {
 /* -------------------------------------------- */
 /*  Activating                                  */
 /* -------------------------------------------- */
+
+const startOf = rite => rite.system.activities?.getByType("enchant")[0];
+
+// From the Crimson Rite feature itself: ask which rite, then use that one
+beforeUse(async activity => {
+  const actor = activity.actor;
+  if ( !isBH(actor) || (activity.item.system.identifier !== "crimson-rite") || (activity.name !== "Activate a Rite") ) return;
+  const rites = actor.items.filter(i => isRite(i) && startOf(i));
+  if ( !rites.length ) {
+    ui.notifications.warn(`${actor.name} doesn't know any crimson rites. They are chosen when you gain Crimson Rite at 2nd level.`);
+    return false;
+  }
+  const id = await choose("Crimson Rite", "<p>Which rite do you activate?</p>", rites.map(r => ({ value: r.id, label: escape(r.name) })));
+  if ( id ) useActivity(startOf(actor.items.get(id))).catch(err => report("Activating a rite failed", err));
+  return false;
+});
 
 beforeUse(async (activity, { workflow }) => {
   const actor = activity.actor;
@@ -52,6 +68,8 @@ afterUse(async workflow => {
   if ( !weapon || !isRite(workflow.item) ) return;
   const activity = workflow.actor.items.get(workflow.item.id)?.system.activities.get(workflow.activity.id);
   const profile = activity?.effects[0]?._id;
+  // Foundry forgets an effect on a weapon that an unlinked token still shares with its actor, so give the token its own copy
+  if ( workflow.actor.isToken ) await weapon.setFlag(MODULE_ID, "ownCopy", true);
   if ( profile ) await activity.applyEnchantment(profile, weapon, { chatMessage: workflow.chatCard, strict: false });
 });
 

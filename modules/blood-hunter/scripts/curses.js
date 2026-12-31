@@ -4,7 +4,7 @@
 import {
   MODES, MODULE_ID, afterUse, aim, asGM, asPlayerOf, ask, autoUse, beforeUse, bhFlag, choose, confirm, cureEffects, damageRolled,
   dealDamage, deleteEffects, distanceBetween, escape, feature, giveAdvantage, guarded, hemocraft, isBH, isBloodless, isEnemy, isHelpless,
-  list, midiConfig, named, nameOf, note, ownActivity, ownEffects, pause, pickCreatures, pickTarget, reactionTimeout, remote, report,
+  lacksGM, list, midiConfig, named, nameOf, note, ownActivity, ownEffects, pause, pickCreatures, pickTarget, playerOf, reactionTimeout, remote, report,
   sayLine, sceneTokens, sees, setting, struck, targets, tokenFor, turnKey, updateEffect, useActivity
 } from "./core.js";
 import { applyEffect, hasEffect, hunterOf, onTurnStart } from "./effects.js";
@@ -36,15 +36,21 @@ export const onCursed = fn => cursed.push(fn);
 
 const inFight = () => (game.combat?.started ? game.combat.id : null);
 
+/** How long a reaction stays spent: until the blood hunter's own turn, or the next round for one with no turn in the fight. */
+function reactionSpan(hunter) {
+  if ( !inFight() ) return null;
+  return game.combat.combatants.some(c => c.actor === hunter) ? inFight() : `${inFight()}:${game.combat.round}`;
+}
+
 /** Midi-QOL tracks reactions only when it is told to enforce them, so blood curses keep their own count as well. */
 export function canReact(hunter) {
   if ( isHelpless(hunter) ) return false;
-  if ( inFight() && (bhFlag(hunter, "reactionUsed") === inFight()) ) return false;
+  if ( inFight() && (bhFlag(hunter, "reactionUsed") === reactionSpan(hunter)) ) return false;
   return (midiConfig().enforceReactions === "none") || !globalThis.MidiQOL?.hasUsedReaction?.(hunter);
 }
 
 export async function markReaction(hunter) {
-  if ( inFight() ) await hunter.setFlag(MODULE_ID, "reactionUsed", inFight());
+  if ( inFight() ) await hunter.setFlag(MODULE_ID, "reactionUsed", reactionSpan(hunter));
 }
 
 onTurnStart(async actor => {
@@ -60,7 +66,7 @@ afterUse(async workflow => {
 
 /** Blood hunters who could use one of these curses on a creature right now. */
 function huntersNear(token, slugs, { range = RANGE, sight = true } = {}) {
-  if ( setting("reactionPrompts", "useful") === "off" ) return [];
+  if ( (setting("reactionPrompts", "useful") === "off") || (!game.users.activeGM && !token.actor.isOwner) ) return [];
   return sceneTokens().filter(t => (t !== token) && isBH(t.actor) && slugs.some(s => curseItem(t.actor, s))
     && (maledictLeft(t.actor) > 0) && canReact(t.actor) && (distanceBetween(t, token) <= range) && (!sight || sees(t, token)));
 }
@@ -137,7 +143,7 @@ beforeUse(async (activity, { token, config, workflow }) => {
   if ( slug === "howl" ) return aimHowl(hunter, token, config, amplified);
 
   const target = await pickTarget(token, config, { title: activity.item.name, question: "Who do you curse?", range: RANGE });
-  if ( !target ) return false;
+  if ( !target || lacksGM([target]) ) return false;
   aim(config, [target]);
 
   const name = escape(nameOf(target));
@@ -192,6 +198,7 @@ async function aimHowl(hunter, token, config, amplified) {
     ui.notifications.warn(`No ${chosen.length ? "targeted creature" : "enemy"} within ${reach} feet can be affected by the howl.`);
     return false;
   }
+  if ( lacksGM(heard) ) return false;
   aim(config, heard);
 }
 
@@ -424,9 +431,10 @@ Hooks.on("midi-qol.preAllRollsComplete", guarded("Curse of Exposure", async work
 Hooks.on("midi-qol.preCheckHits", guarded("Curse of the Eyeless", async workflow => {
   const token = workflow.token ?? tokenFor(workflow.actor);
   if ( !token?.actor || !workflow.attackRoll || token.actor.system.traits?.ci?.value.has("blinded") ) return;
+  if ( workflow.workflowOptions?.bloodHunterPuppet ) return;
   const always = setting("reactionPrompts", "useful") === "always";
   const natural = workflow.attackRoll.dice.find(d => d.faces === 20)?.total;
-  if ( !always && (natural === 20) ) return;
+  if ( !always && [1, 20].includes(natural) ) return;
   const hits = penalty => [...workflow.targets].filter(t => (workflow.attackRoll.total - penalty)
     >= (t.actor?.system.attributes?.ac?.value ?? Infinity));
 
@@ -471,8 +479,9 @@ Hooks.on("midi-qol.preCheckHits", guarded("Rerolling Eyeless", async workflow =>
 /*  Fallen Puppet and Soul Eater                */
 /* -------------------------------------------- */
 
+// Each user is asked for the blood hunters they play, on their own screen, so it doesn't matter which scene the GM is looking at
 Hooks.on("updateActor", guarded("A creature dropping to 0", async (actor, changes, options) => {
-  if ( !game.user.isActiveGM || (foundry.utils.getProperty(changes, "system.attributes.hp.value") !== 0) ) return;
+  if ( foundry.utils.getProperty(changes, "system.attributes.hp.value") !== 0 ) return;
   if ( options.dnd5e?.hp && !(options.dnd5e.hp.value > 0) ) return;
   const token = tokenFor(actor);
   if ( !token ) return;
@@ -480,6 +489,7 @@ Hooks.on("updateActor", guarded("A creature dropping to 0", async (actor, change
 
   for ( const near of huntersNear(token, ["fallen-puppet", "soul-eater"]) ) {
     const hunter = near.actor;
+    if ( playerOf(hunter) !== game.user ) continue;
     const works = affects(hunter, actor);
     const options = [];
     if ( curseItem(hunter, "fallen-puppet") && attacksOf(actor).length ) {
@@ -540,7 +550,15 @@ async function puppet(hunter, token, amplified) {
 remote("puppetAttack", async (hunterUuid, activityUuid, tokenUuid, victimUuid, { amplified, move, reach }) => {
   const hunter = fromUuidSync(hunterUuid);
   const activity = await fromUuid(activityUuid);
-  const token = fromUuidSync(tokenUuid)?.object;
+  const place = fromUuidSync(tokenUuid);
+  if ( place && (place.parent !== canvas.scene) ) {
+    // The attack can only be rolled on the scene it happens in
+    if ( !(await confirm("Fallen Puppet", `<p>${escape(hunter.name)} makes ${escape(place.name)} attack
+      ${escape(fromUuidSync(victimUuid)?.name)} in ${escape(place.parent.name)}. Go there to roll it?</p>`,
+    { yes: "Go there", no: "Skip it" })) ) return;
+    await place.parent.view();
+  }
+  const token = place?.object;
   const victim = fromUuidSync(victimUuid)?.object;
   if ( !activity || !token || !victim ) return;
   const name = escape(nameOf(token));

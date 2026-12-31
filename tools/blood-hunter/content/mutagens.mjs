@@ -1,6 +1,6 @@
 import { MODES, effect, feat, flagChange, html, targetNone, targetSelf, utilityActivity } from "../lib/helpers.mjs";
 
-const { ADD, OVERRIDE } = MODES;
+const { ADD, OVERRIDE, UPGRADE } = MODES;
 
 const ORDER = "Order of the Mutant";
 const adv = (...keys) => keys.map(k => flagChange(`advantage.${k}`));
@@ -65,7 +65,7 @@ export default function mutagenDocs() {
       name: "Aether", level: 11, img: "icons/magic/air/wind-tornado-wall-blue.webp", hour: true,
       description: `You have a flying speed of 20 feet for 1 hour. However, you have disadvantage on Strength checks and
         Dexterity checks during this time.`,
-      boon: [["system.attributes.movement.fly", ADD, "20"]],
+      boon: [["system.attributes.movement.fly", UPGRADE, "20"]],
       side: dis("check.str", "check.dex"), sideText: "Disadvantage on Strength and Dexterity checks."
     }),
     mutagen("alluring", {

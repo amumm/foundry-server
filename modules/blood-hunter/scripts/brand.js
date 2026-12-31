@@ -3,7 +3,7 @@
  */
 import {
   BH_CLASS, MODES, MODULE_ID, afterUse, aim, asGM, asPlayerOf, ask, autoUse, beforeUse, bhFlag, confirm, cureEffects, damageRolled,
-  dealDamage, deleteEffects, distanceBetween, escape, feature, guarded, hasFeature, hemocraft, isBH, midiConfig, named, nameOf,
+  dealDamage, dealtFor, deleteEffects, distanceBetween, escape, feature, guarded, hasFeature, hemocraft, isBH, lacksGM, midiConfig, named, nameOf,
   ownActivity, ownEffects, pickTarget, remote, report, riteOn, sayLine, sceneTokens, sees, struck, tokenFor, useActivity
 } from "./core.js";
 import { isHybrid } from "./data.js";
@@ -70,7 +70,7 @@ beforeUse(async (activity, { token, config }) => {
   const target = await pickTarget(token ?? tokenFor(hunter), config, {
     title: RETALIATION, question: "Which creature did you damage with a rite weapon?"
   });
-  if ( !target ) return false;
+  if ( !target || lacksGM([target]) ) return false;
   aim(config, [target]);
 });
 
@@ -97,15 +97,32 @@ afterUse(async workflow => {
 /** Fights in which a blood hunter doesn't want to be asked again, by actor. */
 const quiet = new Map();
 
-/** After damaging a creature with a rite weapon, offer to brand it. */
+/** The question each blood hunter has open, by actor. It resolves to the creature it was about. */
+const asking = new Map();
+
+/** After damaging a creature with a rite weapon, offer to brand it. Attacks in quick succession are asked about in turn. */
 afterUse(async workflow => {
   const hunter = workflow.actor;
-  if ( !isBH(hunter) || !workflow.activity?.attack || !riteOn(workflow.item) ) return;
+  if ( !isBH(hunter) || !workflow.activity?.attack || !riteOn(workflow.item) || !feature(hunter, BRAND) ) return;
+  const hurt = hurtBy(workflow);
+  const { uuid } = hunter;
+  const question = (asking.get(uuid) ?? Promise.resolve(null)).then(answered => offerBrand(hunter, hurt, answered)).catch(err => {
+    report("Could not offer the brand", err);
+    return null;
+  });
+  asking.set(uuid, question);
+  await question;
+  if ( asking.get(uuid) === question ) asking.delete(uuid);
+}, { last: true });
+
+/** Resolves to the creature the player has now answered about. */
+async function offerBrand(hunter, hurt, answered) {
   const item = feature(hunter, BRAND);
-  if ( !item || !(item.system.uses?.value > 0) ) return;
-  const target = hurtBy(workflow).find(t => (t.actor.system.attributes?.hp?.value > 0) && !isBranded(t.actor, hunter));
+  if ( !(item?.system.uses?.value > 0) ) return null;
+  const target = hurt.find(t => (t.actor?.system.attributes?.hp?.value > 0) && !isBranded(t.actor, hunter));
   const fight = game.combat?.started ? game.combat.id : null;
-  if ( !target || (fight && (quiet.get(hunter.uuid) === fight)) ) return;
+  if ( !target || (target === answered) || (fight && (quiet.get(hunter.uuid) === fight)) ) return answered;
+  if ( !game.users.activeGM && !target.actor.isOwner ) return answered;
   const answer = await ask({
     title: RETALIATION,
     content: `<p>Brand <strong>${escape(nameOf(target))}</strong>? You can do this once between rests, and it replaces any brand
@@ -118,7 +135,8 @@ afterUse(async workflow => {
   });
   if ( answer === "quiet" ) quiet.set(hunter.uuid, fight);
   else if ( answer === "yes" ) await useActivity(ownActivity(item, "Brand"), { targets: [target] });
-});
+  return target;
+}
 
 /* -------------------------------------------- */
 /*  Retaliation                                 */
@@ -140,7 +158,8 @@ export function hurtBy(workflow) {
 afterUse(async workflow => {
   const attacker = workflow.actor;
   const brands = ownEffects(attacker, "branded");
-  if ( !brands.length || (workflow.flavor === RETALIATION) ) return;
+  // A brand answers what a creature does, not another brand, or two blood hunters who branded each other would never stop
+  if ( !brands.length || (dealtFor(workflow) === RETALIATION) ) return;
   const hurt = hurtBy(workflow);
   const attackerToken = tokenFor(attacker) ?? workflow.token;
   if ( !hurt.length || !attackerToken ) return;

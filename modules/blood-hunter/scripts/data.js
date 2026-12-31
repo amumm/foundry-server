@@ -128,6 +128,45 @@ function hemocraftData(actor) {
   };
 }
 
+/* -------------------------------------------- */
+/*  Actor data                                  */
+/* -------------------------------------------- */
+
+const PHYSICAL = ["bludgeoning", "piercing", "slashing"];
+
+/**
+ * Resilient Hide doesn't resist magic or silver, and the system keeps one list of what gets past an actor's resistances. Leave
+ * the list alone when something else, such as Rage, already resists those types: the hide has nothing to add then.
+ */
+function limitHide(actor) {
+  const dr = actor.system.traits?.dr;
+  if ( !dr?.bypasses?.add || !isBH(actor) || !isHybrid(actor) ) return;
+  const others = new Set(actor._source.system.traits?.dr?.value ?? []);
+  for ( const effect of actor.appliedEffects ) {
+    if ( isHybridEffect(effect) ) continue;
+    for ( const { key, value } of effect.changes ) if ( key === "system.traits.dr.value" ) others.add(value);
+  }
+  if ( PHYSICAL.every(type => others.has(type)) ) return;
+  dr.bypasses.add("mgc").add("sil");
+}
+
+export function wrapActorData() {
+  libWrapper.register(MODULE_ID, "CONFIG.Actor.documentClass.prototype.applyActiveEffects", function(wrapped, ...args) {
+    const result = wrapped(...args);
+    limitHide(this);
+    return result;
+  }, "WRAPPER");
+  // The Archfey's glow leaves no benefit from half or three-quarters cover
+  libWrapper.register(MODULE_ID, "CONFIG.Actor.documentClass.prototype.coverBonus", function(wrapped, ...args) {
+    const bonus = wrapped(...args);
+    return (bonus && this.effects.some(e => !e.disabled && (bhFlag(e, "key") === "archfey-glow"))) ? 0 : bonus;
+  }, "WRAPPER");
+}
+
+/* -------------------------------------------- */
+/*  Roll data wrapper                           */
+/* -------------------------------------------- */
+
 export function wrapGetRollData() {
   const addHemocraft = (actor, data) => {
     if ( !isBH(actor) ) return data;

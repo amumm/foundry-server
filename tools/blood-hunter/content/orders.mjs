@@ -246,7 +246,6 @@ function lycan() {
         changes: [
           flagChange("advantage.check.str"), flagChange("advantage.save.str"),
           ...DAMAGE_REDUCED.map(t => ["system.traits.dr.value", ADD, t]),
-          ["system.traits.dr.bypasses", ADD, "mgc"], ["system.traits.dr.bypasses", ADD, "sil"],
           ["system.attributes.ac.bonus", ADD, "+ @lycan.resilientHide"],
           ["flags.blood-hunter.lycanHybrid", ADD, "1"]
         ]

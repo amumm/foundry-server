@@ -130,10 +130,12 @@ export default function featureDocs() {
       You choose one rite from the crimson rites when you first gain this feature. You learn an additional crimson rite
       at 7th level, and again at 14th level.
 
-      <p><em>Automation:</em> use a rite from your sheet while you hold a weapon. The rite ends automatically when you
+      <p><em>Automation:</em> use a rite, or this feature, from your sheet while you hold a weapon. The rite ends automatically when you
       finish a short or long rest, and a new rite replaces any rite already on that weapon.</p>
     `),
-    activities: [utilityActivity("crimson-rite:end", {
+    activities: [utilityActivity("crimson-rite:start", {
+      name: "Activate a Rite", activation: "special", target: targetNone(), activationCondition: "You are holding a weapon"
+    }), utilityActivity("crimson-rite:end", {
       name: "End a Rite", activation: "special", target: targetNone(), activationCondition: "You have an active crimson rite"
     })]
   }));
