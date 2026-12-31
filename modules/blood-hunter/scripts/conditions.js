@@ -32,7 +32,7 @@ Hooks.on("midi-qol.preAttackRollConfig", workflow => {
   }
 });
 
-// Skills, tools and initiative are ability checks too. For poisoned creatures the system only does plain checks by itself
+// Skills and tools are ability checks too. For poisoned creatures the system only does plain checks by itself
 Hooks.on("dnd5e.preRollAbilityCheck", config => {
   try {
     const { subject } = config;

@@ -8,7 +8,7 @@ import {
 } from "./core.js";
 import { isHybrid } from "./data.js";
 import { applyEffect, hasEffect, hunterOf } from "./effects.js";
-import { onCardSave, onHandSave } from "./saves.js";
+import { avoids, failedOn, onCardSave, onHandSave } from "./saves.js";
 
 const BRAND = "brand-of-castigation";
 const RETALIATION = "Brand of Castigation";
@@ -153,12 +153,14 @@ export function hurtBy(workflow) {
   }
   if ( !damageRolled(workflow) ) return [];
   if ( workflow.damageRolls?.every(r => r.options?.type in CONFIG.DND5E.healingTypes) ) return [];
-  const saved = t => workflow.saves?.has(t) && (workflow.activity?.damage?.onSave === "none");
-  const hit = workflow.activity?.attack ? struck(workflow) : [...(workflow.targets ?? [])].filter(t => !saved(t));
+  const hit = workflow.activity?.attack ? struck(workflow) : [...(workflow.targets ?? [])].filter(t => !avoids(workflow, t));
   return hit.filter(t => t.actor);
 }
 
-/** Branded creatures' cards with damage that a save avoids, while the saves are still to be rolled by hand. By message id. */
+/**
+ * Damage by a branded creature that a save avoids, while the saves are rolled by hand: who did it, by message id, or null once the
+ * brand has answered it.
+ */
 const undecided = new Map();
 
 afterUse(async workflow => {
@@ -168,7 +170,11 @@ afterUse(async workflow => {
   const attackerToken = tokenFor(attacker) ?? workflow.token;
   if ( !attackerToken ) return;
   if ( !checksSaves() && workflow.hasSave && !activity.attack && (activity.damage?.onSave === "none") ) {
-    if ( damageRolled(workflow) && workflow.chatCard ) undecided.set(workflow.chatCard.id, attackerToken);
+    const { chatCard: card } = workflow;
+    if ( !damageRolled(workflow) || !card || undecided.has(card.id) ) return;
+    // Some may have saved before the damage was rolled
+    const answered = await retaliate(attackerToken, failedOn(card));
+    undecided.set(card.id, answered ? null : attackerToken);
   }
   else await retaliate(attackerToken, hurtBy(workflow));
 });
@@ -177,7 +183,7 @@ onCardSave(async ({ card, token, saved }) => {
   const attacker = undecided.get(card.id);
   if ( saved || !attacker ) return;
   // Once for the whole spell, even if several creatures fail at the same time
-  undecided.delete(card.id);
+  undecided.set(card.id, null);
   if ( !(await retaliate(attacker, [token])) ) undecided.set(card.id, attacker);
 });
 

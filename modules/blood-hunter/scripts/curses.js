@@ -9,7 +9,7 @@ import {
 } from "./core.js";
 import { applyEffect, hasEffect, hunterOf, onTurnStart } from "./effects.js";
 import { rollHemocraftDie, sanguineReroll } from "./dice.js";
-import { onHandSave, repeats } from "./saves.js";
+import { avoids, onHandSave, repeats } from "./saves.js";
 
 const RANGE = 30;
 const curseItem = (hunter, slug) => feature(hunter, `curse-${slug}`);
@@ -539,8 +539,7 @@ beforeDamage("Curse of Exposure", async workflow => {
   const { activity, item } = workflow;
   if ( !damageRolled(workflow) || !(activity?.attack || (item?.type === "spell")) ) return;
   const rolls = [...(workflow.damageRolls ?? []), ...(workflow.bonusDamageRolls ?? [])];
-  const hit = activity.attack ? struck(workflow) : [...(workflow.targets ?? [])]
-    .filter(t => !(workflow.saves?.has(t) && (activity.damage?.onSave === "none")));
+  const hit = activity.attack ? struck(workflow) : [...(workflow.targets ?? [])].filter(t => !avoids(workflow, t));
   for ( const token of hit ) {
     if ( !token.actor ) continue;
     for ( const near of huntersNear(token, ["exposure"]) ) {

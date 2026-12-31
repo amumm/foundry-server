@@ -11,6 +11,7 @@ import { canReact, maledictSpent, onCursed } from "./curses.js";
 import { rollHemocraftDie } from "./dice.js";
 import { applyEffect, hasEffect } from "./effects.js";
 import { hurtBy } from "./brand.js";
+import { avoids } from "./saves.js";
 
 const patron = (actor, slug) => feature(actor, `patron-${slug}`);
 const alive = token => (token.actor?.system.attributes?.hp?.value ?? 0) > 0;
@@ -164,8 +165,7 @@ beforeDamage("Halving necrotic damage", async workflow => {
   const amount = rolls.reduce((sum, r) => sum + r.total, 0);
   if ( !amount || (setting("reactionPrompts", "useful") === "off") ) return;
   const { activity } = workflow;
-  const hit = activity?.attack ? struck(workflow) : [...(workflow.targets ?? [])]
-    .filter(t => !(workflow.saves?.has(t) && (activity?.damage?.onSave === "none")));
+  const hit = activity?.attack ? struck(workflow) : [...(workflow.targets ?? [])].filter(t => !avoids(workflow, t));
   for ( const token of hit ) {
     const hunter = token.actor;
     if ( !isBH(hunter) || !patron(hunter, "undead") || !hasActiveRite(hunter) || !canReact(hunter) || hasEffect(hunter, "undead-ward") ) continue;
