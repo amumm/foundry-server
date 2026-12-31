@@ -6,7 +6,7 @@
  * so Times Up leaves it alone and the two never delete the same effect at once. Outside a fight it lasts for game time.
  */
 import {
-  MODES, MODULE_ID, bhFlag, createEffects, deleteEffects, escape, guarded, isBH, lastingUuid, ownEffects, pause
+  MODES, MODULE_ID, bhFlag, bhLevel, createEffects, deleteEffects, escape, guarded, isBH, lastingUuid, ownEffects, pause
 } from "./core.js";
 
 /* -------------------------------------------- */
@@ -263,12 +263,15 @@ Hooks.on("updateWorldTime", guarded("Time passing", async () => {
   await endAll(e => bhFlag(e, "key") && (e.duration?.type === "seconds") && (e.duration.remaining <= 0));
 }));
 
-/** End what doesn't outlast a rest. */
-export const endAtRest = actor => deleteEffects(actor.effects.filter(e => bhFlag(e, "endsOnRest") || bhFlag(e, "expiry") || bhFlag(e, "fades")));
+/** End what doesn't outlast a rest. A hybrid form has no time limit from 18th level, so it takes a night's sleep to end that. */
+export const endAtRest = (actor, { longRest }) => deleteEffects(actor.effects.filter(e => {
+  if ( (bhFlag(e, "key") === "hybrid") && !longRest && (bhLevel(actor) >= 18) ) return false;
+  return bhFlag(e, "endsOnRest") || bhFlag(e, "expiry") || bhFlag(e, "fades");
+}));
 
 // A blood hunter's own rites come first, so rites.js calls it for them
-Hooks.on("dnd5e.restCompleted", guarded("Ending effects on a rest", async actor => {
-  if ( actor.isOwner && !isBH(actor) ) await endAtRest(actor);
+Hooks.on("dnd5e.restCompleted", guarded("Ending effects on a rest", async (actor, result) => {
+  if ( actor.isOwner && !isBH(actor) ) await endAtRest(actor, result);
 }));
 
 export { MODES };

@@ -31,7 +31,9 @@ export default function optionDocs() {
     img: "icons/skills/ranged/arrow-flying-ornate-gold.webp",
     subtype: "fightingStyle",
     requirements: "Blood Hunter 2",
-    description: html(`You gain a +2 bonus to attack rolls you make with ranged weapons.`),
+    description: html(`You gain a +2 bonus to attack rolls you make with ranged weapons.
+
+      <p><em>Automation:</em> always on.</p>`),
     effects: [effect("fs-archery", {
       name: "Archery",
       img: "icons/skills/ranged/arrow-flying-ornate-gold.webp",
@@ -70,7 +72,7 @@ export default function optionDocs() {
       hands, you can reroll the die and must use the new roll, even if the new roll is a 1 or a 2. The weapon must have
       the two-handed or versatile property for you to gain this benefit.
 
-      <p><em>Automation:</em> rerolls 1s and 2s on qualifying two-handed melee weapon damage (module script).</p>
+      <p><em>Automation:</em> rerolls 1s and 2s on qualifying two-handed melee weapon damage.</p>
     `),
     effects: [effect("fs-gwf", {
       name: "Great Weapon Fighting",

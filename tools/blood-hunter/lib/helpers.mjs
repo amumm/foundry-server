@@ -55,16 +55,13 @@ export function icon(p) {
 /*  Text                                        */
 /* -------------------------------------------- */
 
-/** Turn blank-line separated paragraphs into HTML. Lines starting with "- " become list items. */
+/** Turn blank-line separated paragraphs into HTML. Lines starting with "- " become list items, which can wrap. */
 export function html(text) {
   const blocks = text.trim().split(/\n\s*\n/).map(b => b.trim());
   return blocks.map(block => {
-    const lines = block.split("\n").map(l => l.trim());
-    if ( lines.every(l => l.startsWith("- ")) ) {
-      return `<ul>${lines.map(l => `<li>${l.slice(2)}</li>`).join("")}</ul>`;
-    }
-    if ( block.startsWith("<") ) return block;
-    return `<p>${lines.join(" ")}</p>`;
+    const line = block.replace(/\s*\n(?!\s*- )\s*/g, " ");
+    if ( line.startsWith("- ") ) return `<ul>${line.split("\n").map(l => `<li>${l.trim().slice(2)}</li>`).join("")}</ul>`;
+    return /^<(p|ul|ol|div|table|h\d)\b/.test(line) ? line : `<p>${line}</p>`;
   }).join("");
 }
 

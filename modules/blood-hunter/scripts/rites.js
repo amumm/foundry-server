@@ -127,11 +127,11 @@ afterUse(async ({ actor, activity }) => {
   await sayLine(actor, "Crimson Rite", `the rite ends on ${names}.`);
 });
 
-Hooks.on("dnd5e.restCompleted", guarded("Ending rites on a rest", async actor => {
+Hooks.on("dnd5e.restCompleted", guarded("Ending rites on a rest", async (actor, result) => {
   if ( !isBH(actor) || !actor.isOwner ) return;
   await clearRites(actor);
   await endDawn(actor);
-  await endAtRest(actor);
+  await endAtRest(actor, result);
 }));
 
 /* -------------------------------------------- */

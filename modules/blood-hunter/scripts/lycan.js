@@ -159,11 +159,11 @@ async function postHybridSummary(actor, transformed, before, after, swapped) {
   }
   if ( transformed && wearingHeavyArmor(actor) ) warnings.push("You are wearing heavy armor, so Resilient Hide gives no AC.");
   if ( transformed && !actor.items.some(i => i.system.identifier === "ly-predatory-strikes") ) {
-    warnings.push("Predatory Strikes isn't on your sheet yet. Ask the GM to click <em>Update Blood Hunter Features</em> "
-      + "in your sheet header.");
+    warnings.push("Predatory Strikes isn't on your sheet yet. Ask the GM to pick <em>Update Blood Hunter Features</em> "
+      + "in the \u22ee menu at the top of your sheet.");
   }
   if ( !swapped && hasFeature(actor, "ly-hybrid-transformation") && !bhFlag(actor, "forms")?.hybrid ) {
-    warnings.push("Set your hybrid and normal art with the <em>Hybrid Forms</em> button in your sheet header to swap "
+    warnings.push("Set your hybrid and normal art with <em>Hybrid Forms</em> in the \u22ee menu at the top of your sheet to swap "
       + "your portrait and token automatically.");
   }
 
@@ -192,6 +192,11 @@ async function swapArt(actor, form) {
 
   const tokenSrc = target.token || target.portrait;
   const update = {};
+  // No normal art was picked, so what they look like now is what to go back to
+  if ( (form === "hybrid") && !forms.normal?.portrait && !forms.normal?.token ) {
+    const now = { portrait: actor.img, token: tokensOf(actor)[0]?._source.texture.src ?? actor.prototypeToken.texture.src };
+    if ( (now.token !== tokenSrc) || (target.portrait && (now.portrait !== target.portrait)) ) update[`flags.${MODULE_ID}.forms.normal`] = now;
+  }
   if ( target.portrait ) update.img = target.portrait;
   if ( tokenSrc ) update["prototypeToken.texture.src"] = tokenSrc;
   await actor.update(update);
@@ -216,7 +221,8 @@ export async function configureHybridForms(actor) {
       <div class="form-fields"><file-picker name="${name}" type="image" value="${escape(value)}"></file-picker></div>
     </div>`;
   const content = `
-    <p>Pick the art to use in each form. Leave a token blank to use the portrait for the token too.</p>
+    <p>Pick the art to use in each form. Leave a token blank to use the portrait for the token too. With no
+    normal art, reverting brings back what you had before.</p>
     <fieldset><legend>Normal form</legend>
       ${field("normal.portrait", "Portrait", forms.normal?.portrait)}
       ${field("normal.token", "Token", forms.normal?.token)}

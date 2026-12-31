@@ -91,7 +91,9 @@ function ghostslayer() {
       img: "icons/magic/unholy/hand-marked-pink.webp",
       requirements: "Blood Hunter 3 (Order of the Ghostslayer)",
       description: html(`You gain an additional use of your Blood Maledict feature. In addition, your blood curses can
-        target any creature, whether it has blood or not.`),
+        target any creature, whether it has blood or not.
+
+        <p><em>Automation:</em> always on. The extra use is in your Blood Maledict.</p>`),
       effects: [passive("gs-curse-specialist", "Curse Specialist", "icons/magic/unholy/hand-marked-pink.webp", [
         ["flags.blood-hunter.maledictBonus", ADD, "1"], ["flags.blood-hunter.curseSpecialist", ADD, "1"]
       ])]
@@ -149,7 +151,9 @@ function ghostslayer() {
       description: html(`
         Whenever you hit a creature with a weapon for which you have an active crimson rite, you roll an additional
         hemocraft die when determining the extra damage from the rite. A creature branded by you that is incorporeal can't
-        move through other creatures or objects.`),
+        move through other creatures or objects.
+
+        <p><em>Automation:</em> the extra die is always on. Whether an incorporeal creature is held is up to the DM.</p>`),
       effects: [passive("gs-sundering", "Brand of Sundering", "icons/magic/symbols/runes-star-pentagon-orange.webp",
         [["flags.blood-hunter.sundering", ADD, "1"]])]
     }),
@@ -223,8 +227,8 @@ function lycan() {
           action against it. You fail automatically while concentrating on a spell or raging.
 
         <p><em>Automation:</em> using it again reverts you without spending a use. The module posts your AC and speed before
-        and after, swaps your portrait and token art (set them with the <strong>Hybrid Forms</strong> button in the sheet
-        header), adds Feral Might to melee damage, and rolls Bloodlust and Lycan Regeneration at the start of your turn.</p>
+        and after, swaps your portrait and token art (set them with <strong>Hybrid Forms</strong> in the &#8942; menu at the top of
+        your sheet), adds Feral Might to melee damage, and rolls Bloodlust and Lycan Regeneration at the start of your turn.</p>
       `),
       activities: [utilityActivity("ly-hybrid:toggle", {
         name: "Transform or Revert", activation: "bonus", consume: [uses("", "1")], target: targetSelf()
@@ -236,11 +240,11 @@ function lycan() {
         // Putting on heavy armor takes the AC bonus away, so it can't be fixed when they transform
         own: { endsOnRest: true, live: true },
         description: html(`
-          <strong>Feral Might:</strong> advantage on Strength checks and saves; bonus to melee damage (shown as
+          - <strong>Feral Might:</strong> advantage on Strength checks and saves; bonus to melee damage (shown as
           "Feral Might" on damage rolls).
-          <strong>Resilient Hide:</strong> resistance to nonmagical, non-silvered bludgeoning, piercing and slashing; +1 AC
+          - <strong>Resilient Hide:</strong> resistance to nonmagical, non-silvered bludgeoning, piercing and slashing; +1 AC
           unless wearing heavy armor.
-          <strong>Predatory Strikes:</strong> use the Predatory Strikes weapon for unarmed strikes.
+          - <strong>Predatory Strikes:</strong> use the Predatory Strikes weapon for unarmed strikes.
         `),
         duration: { seconds: 3600 },
         changes: [
@@ -315,7 +319,9 @@ function lycan() {
       img: "icons/magic/symbols/runes-star-pentagon-orange.webp",
       requirements: "Blood Hunter 15 (Order of the Lycan)",
       description: html(`You have advantage on the saving throw for your bloodlust while in hybrid form. While in hybrid
-        form, you have advantage on attack rolls against a creature branded by you.`),
+        form, you have advantage on attack rolls against a creature branded by you.
+
+        <p><em>Automation:</em> always on while you are in hybrid form.</p>`),
       effects: [passive("ly-voracious", "Brand of the Voracious", "icons/magic/symbols/runes-star-pentagon-orange.webp",
         [["flags.blood-hunter.brandVoracious", ADD, "1"]])]
     }),
@@ -325,7 +331,10 @@ function lycan() {
       img: howl,
       requirements: "Blood Hunter 18 (Order of the Lycan)",
       description: html(`You can use Hybrid Transformation an unlimited number of times, and it has no time limit. You also
-        learn the Blood Curse of the Howl, which doesn't count against the number of blood curses you know.`)
+        learn the Blood Curse of the Howl, which doesn't count against the number of blood curses you know.
+
+        <p><em>Automation:</em> transforming takes no uses, and the form stays through a short rest. It ends when you
+        revert, fall unconscious, drop to 0 hit points, die, or finish a long rest.</p>`)
     })
   ];
 
