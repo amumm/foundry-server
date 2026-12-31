@@ -15,3 +15,12 @@
   gap: 0.25rem 1rem;
   margin-block: 0.5rem;
 }
+
+/* Each bonus on an attack or damage roll is named, which makes the formula long. Midi-QOL keeps it on one line, where the
+   chat log cuts it off. */
+.midi-qol-attack-roll .dice-formula,
+.midi-qol-damage-roll .dice-formula {
+  white-space: normal;
+  word-break: normal;
+  overflow-wrap: anywhere;
+}
