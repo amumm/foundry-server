@@ -134,7 +134,7 @@ export default function featureDocs() {
       finish a short or long rest, and a new rite replaces any rite already on that weapon.</p>
     `),
     activities: [utilityActivity("crimson-rite:start", {
-      name: "Activate a Rite", activation: "special", target: targetNone(), activationCondition: "You are holding a weapon"
+      name: "Activate a Rite", activation: "bonus", target: targetNone(), activationCondition: "You are holding a weapon"
     }), utilityActivity("crimson-rite:end", {
       name: "End a Rite", activation: "special", target: targetNone(), activationCondition: "You have an active crimson rite"
     })]

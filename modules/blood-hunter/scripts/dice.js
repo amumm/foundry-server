@@ -63,7 +63,7 @@ const COST_KEY = "bloodHunterCost";
 const isCost = target => (target.type === "attribute") && (target.target === HP_TARGET);
 const costTargets = activity => (activity.consumption?.targets ?? []).filter(isCost);
 
-beforeUse(async (activity, { config }) => {
+beforeUse(async (activity, { config, dialog }) => {
   const actor = activity.actor;
   if ( !isBH(actor) || !costTargets(activity).length ) return;
   const hp = actor.system.attributes.hp;
@@ -73,6 +73,7 @@ beforeUse(async (activity, { config }) => {
   if ( (left <= faces) && !(await confirm(activity.item.name, `<p>This costs one roll of a d${faces} in hit points and you
     have ${left} left. It could drop you to 0. Go ahead?</p>`, { yes: "Go ahead", no: "Cancel" })) ) return false;
   // Settled here, because Midi-QOL opens a window about hit points when the die could cost more than there are
+  if ( (dialog?.configure === true) && (activity.midiProperties?.forceConsumeDialog !== "always") ) dialog.configure = false;
   const targets = [...activity.consumption.targets];
   if ( !config || (config.consume === false) || config.consume?.resources ) return;
   config.consume = {

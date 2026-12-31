@@ -3,7 +3,7 @@
  */
 import {
   MODULE_ID, afterUse, asPlayerOf, attackWith, autoUse, beforeUse, belowHalf, bhFlag, bhLevel, choose, confirm, deleteEffects, escape,
-  feature, guarded, hasFeature, heal, isBH, note, ownActivity, ownEffects, pickMany, remote, sayLine, tokensOf, useActivity
+  feature, guarded, hasFeature, heal, isBH, note, ownActivity, ownEffects, pickMany, remote, report, sayLine, tokensOf, useActivity
 } from "./core.js";
 import { applyEffect, onTurnStart } from "./effects.js";
 
@@ -112,10 +112,17 @@ async function drink(actor) {
   if ( slug ) await useActivity(ownActivity(mutagenItem(actor, slug), "Consume"), { auto: {} });
 }
 
+// Consuming the mutagen is the bonus action, so this only asks which one and nothing is spent on it
+beforeUse(async activity => {
+  const { actor } = activity;
+  if ( !isBH(actor) || (activity.item.system.identifier !== CRAFT) || (activity.name !== "Drink a Mutagen") ) return;
+  drink(actor).catch(err => report("Drinking a mutagen failed", err));
+  return false;
+});
+
 afterUse(async ({ actor, activity }) => {
   if ( !isBH(actor) || (activity?.item?.system.identifier !== CRAFT) ) return;
-  if ( activity.name === "Drink a Mutagen" ) await drink(actor);
-  else if ( activity.name === "Concoct Mutagens" ) await concoct(actor);
+  if ( activity.name === "Concoct Mutagens" ) await concoct(actor);
   else if ( activity.name === "Flush Mutagens" ) {
     const names = active(actor).map(e => nameFor(actor, bhFlag(e, "mutagen")));
     await deleteEffects(actor.effects.filter(e => bhFlag(e, "mutagen")));
@@ -212,7 +219,12 @@ afterUse(async workflow => {
 });
 
 Hooks.on("deleteActiveEffect", guarded("Strange Metabolism ending", async (effect, options, userId) => {
-  if ( (userId !== game.user.id) || (bhFlag(effect, "key") !== "metabolism") ) return;
+  if ( (userId !== game.user.id) || !(effect.parent instanceof Actor) ) return;
+  // The mutagen itself has ended, so there is nothing left to ignore
+  if ( bhFlag(effect, "key") === "mutagen-side" ) {
+    return deleteEffects(ownEffects(effect.parent, "metabolism").filter(e => bhFlag(e, "suspends") === effect.id));
+  }
+  if ( bhFlag(effect, "key") !== "metabolism" ) return;
   const side = effect.parent?.effects?.get(bhFlag(effect, "suspends"));
   if ( !side?.disabled ) return;
   await side.update({ disabled: false });

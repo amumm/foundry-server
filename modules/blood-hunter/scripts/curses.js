@@ -117,6 +117,7 @@ Hooks.on("midi-qol.ReactionFilter", (reactions, options, trigger, uuids) => {
 
 const afflictions = actor => actor.effects.filter(e => !e.disabled
   && (["charmed", "frightened"].some(s => e.statuses.has(s)) || /possess|dominat|charm|fright/i.test(e.name)));
+const ailment = actor => named(afflictions(actor)).join(", ").toLowerCase();
 const isConcentrating = actor => actor.statuses.has("concentrating") || !!actor.concentration?.effects?.size;
 
 /** What stops each curse from doing anything to this target. */
@@ -142,7 +143,9 @@ beforeUse(async (activity, { token, config, workflow }) => {
   token ??= tokenFor(hunter);
   if ( slug === "howl" ) return aimHowl(hunter, token, config, amplified);
 
-  const target = await pickTarget(token, config, { title: activity.item.name, question: "Who do you curse?", range: RANGE });
+  const target = await pickTarget(token, config, (slug === "exorcist")
+    ? { title: activity.item.name, question: "Who do you free?", range: RANGE, friendly: true, need: ailment }
+    : { title: activity.item.name, question: "Who do you curse?", range: RANGE });
   if ( !target || lacksGM([target]) ) return false;
   aim(config, [target]);
 
@@ -487,12 +490,12 @@ Hooks.on("updateActor", guarded("A creature dropping to 0", async (actor, change
   if ( !token ) return;
   const type = actor.system.details?.type?.value;
 
-  for ( const near of huntersNear(token, ["fallen-puppet", "soul-eater"]) ) {
+  for ( const near of huntersNear(token, ["fallen-puppet", "soul-eater"], { sight: false }) ) {
     const hunter = near.actor;
     if ( playerOf(hunter) !== game.user ) continue;
     const works = affects(hunter, actor);
     const options = [];
-    if ( curseItem(hunter, "fallen-puppet") && attacksOf(actor).length ) {
+    if ( curseItem(hunter, "fallen-puppet") && attacksOf(actor).length && sees(near, token) ) {
       if ( works ) options.push({ slug: "fallen-puppet", amplified: false, label: "Fallen Puppet: make it attack" });
       options.push({
         slug: "fallen-puppet", amplified: true,

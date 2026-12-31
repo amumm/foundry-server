@@ -219,8 +219,8 @@ function lycan() {
           and can use Dexterity. When you take the Attack action with an unarmed strike, you can make one unarmed strike as a
           bonus action. You can apply a crimson rite to your unarmed strikes, which count as one weapon.
         - <strong>Bloodlust:</strong> if you start your turn below half your hit points, make a DC 8 Wisdom saving throw. On a
-          failure you must move toward the nearest creature and use the Attack action against it. You fail automatically while
-          concentrating on a spell or raging.
+          failure you must move toward the nearest creature (picked at random if several are equally near) and use the Attack
+          action against it. You fail automatically while concentrating on a spell or raging.
 
         <p><em>Automation:</em> using it again reverts you without spending a use. The module posts your AC and speed before
         and after, swaps your portrait and token art (set them with the <strong>Hybrid Forms</strong> button in the sheet
@@ -597,8 +597,8 @@ const PATRONS = [
   },
   {
     slug: "undead", name: "The Undead", revealed: "blindness-deafness", unsealed: "speak-with-dead",
-    focus: `While you have an active crimson rite, when you take necrotic damage you can use your reaction to halve that
-      damage.`,
+    focus: `While you have an active crimson rite, your appearance changes to show a touch of undeath, and when you take
+      necrotic damage you can use your reaction to halve that damage.`,
     automation: "you're asked when necrotic damage is about to be dealt to you.",
     activities: [utilityActivity("patron-undead:halve", {
       name: "Halve Necrotic Damage", activation: "reaction", activationCondition: "You take necrotic damage while a crimson rite is active",

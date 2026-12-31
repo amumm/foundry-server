@@ -4,7 +4,7 @@
 import {
   MODES, MODULE_ID, afterUse, aim, asPlayerOf, ask, attackWith, autoUse, beforeUse, bhFlag, confirm, deleteEffects, distanceBetween,
   escape, feature, guarded, hasActiveRite, hasFeature, heal, hemocraft, isBH, isCondition, isEnemy, midiConfig, nameOf, ownActivity, ownEffects, pause, pickCreatures,
-  pickTarget, reactionTimeout, remote, riteOn, sceneTokens, setting, struck, tokenFor, turnKey, useActivity
+  pickTarget, reactionTimeout, remote, riteOn, sceneTokens, setting, struck, targets, tokenFor, turnKey, useActivity
 } from "./core.js";
 import { canReact, onCursed } from "./curses.js";
 import { rollHemocraftDie } from "./dice.js";
@@ -33,12 +33,13 @@ beforeUse(async (activity, { token, config }) => {
   aim(config, [target]);
 });
 
-afterUse(async ({ actor, activity }) => {
+afterUse(async workflow => {
+  const { actor, activity } = workflow;
   if ( !isBH(actor) ) return;
   if ( activity?.name === "Genie's Flight" ) await applyEffect(actor, patron(actor, "genie"), "genie-flight", actor);
   else if ( activity?.name === "Halve Necrotic Damage" ) await applyEffect(actor, patron(actor, "undead"), "undead-ward", actor);
   // Not awaited: the attack has a card of its own
-  else if ( activity?.name === "Frenzy Attack" ) attackWith(actor, "Mystic Frenzy");
+  else if ( activity?.name === "Frenzy Attack" ) attackWith(actor, "Mystic Frenzy", { at: (autoUse(workflow)?.at ?? []).map(uuid => fromUuidSync(uuid)?.object).filter(Boolean) });
 });
 
 /* -------------------------------------------- */
@@ -190,9 +191,13 @@ afterUse(async workflow => {
   const spent = (midiConfig().enforceBonusActions !== "none") && globalThis.MidiQOL?.hasUsedBonusAction?.(hunter);
   if ( spent || (frenzied.get(hunter.uuid) === turnKey()) ) return;
   frenzied.set(hunter.uuid, turnKey());
-  confirm("Mystic Frenzy", "<p>You cast a cantrip with your action. Make a weapon attack as a bonus action? Target who you attack first.</p>",
+  confirm("Mystic Frenzy", "<p>You cast a cantrip with your action. Make a weapon attack as a bonus action against who you have targeted?</p>",
     { yes: "Attack", no: "Not now" }).then(yes => {
-    if ( yes ) return useActivity(ownActivity(feature(hunter, "ps-mystic-frenzy"), "Frenzy Attack"));
+    if ( !yes ) return;
+    const at = targets().length ? targets() : [...workflow.targets].filter(alive);
+    return useActivity(ownActivity(feature(hunter, "ps-mystic-frenzy"), "Frenzy Attack"), {
+      targets: at, auto: { at: at.map(t => t.document.uuid) }
+    });
   });
 });
 
@@ -200,18 +205,30 @@ afterUse(async workflow => {
 /*  Pact magic                                  */
 /* -------------------------------------------- */
 
-// The system spends the pact slot for Revealed Arcana but casts at the spell's own level. A pact slot casts at the slot's.
-Hooks.on("dnd5e.preUseLinkedSpell", (activity, usage, dialog) => {
+/** The system spends the pact slot for Revealed Arcana but casts at the spell's own level. A pact slot casts at the slot's. */
+function castRevealed(activity, spell, usage, dialog) {
   const { actor } = activity;
-  if ( !isBH(actor) || !activity.item.system.identifier?.startsWith("patron-") || (activity.name !== "Revealed Arcana") ) return;
   const pact = actor.system.spells?.pact;
   if ( !pact?.value ) {
     ui.notifications.warn("Revealed Arcana needs a pact magic slot, and you have none left. You regain them when you finish a short or long rest.");
     return false;
   }
   usage.spell = { ...usage.spell, slot: "pact" };
-  usage.scaling = Math.max(0, pact.level - (activity.cachedSpell?.system.level ?? 2));
+  usage.scaling = Math.max(0, pact.level - (spell?.system.level ?? 2));
   foundry.utils.setProperty(dialog, "options.display.scaling", false);
+}
+
+const isRevealed = activity => isBH(activity?.actor) && (activity.name === "Revealed Arcana")
+  && !!activity.item.system.identifier?.startsWith("patron-");
+
+// From the patron
+Hooks.on("dnd5e.preUseLinkedSpell", (activity, usage, dialog) => {
+  if ( isRevealed(activity) ) return castRevealed(activity, activity.cachedSpell, usage, dialog);
+});
+// From the spellbook
+Hooks.on("dnd5e.preUseActivity", (activity, usage, dialog) => {
+  const linked = activity.item?.type === "spell" ? activity.item.system.linkedActivity : null;
+  if ( isRevealed(linked) && (activity.type !== "forward") && (usage.scaling !== false) ) return castRevealed(linked, activity.item, usage, dialog);
 });
 
 // A new pact slot starts out unspent, so it can be used without resting first

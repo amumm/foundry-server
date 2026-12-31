@@ -146,7 +146,7 @@ async function postHybridSummary(actor, transformed, before, after, swapped) {
       ? " (Stalker's Prowess +10)" : ""));
   if ( transformed ) {
     lines.push(`Feral Might: ${signed(ly.feralMight)} melee damage, advantage on Strength checks and saves`);
-    lines.push("Resilient Hide: resistance to bludgeoning, piercing and slashing");
+    lines.push("Resilient Hide: resistance to bludgeoning, piercing and slashing that isn't magical or silvered");
     const strike = `Predatory Strikes: ${ly.strikeDie} slashing or bludgeoning`;
     lines.push(ly.predatoryBonus && hasFeature(actor, "ly-stalkers-prowess")
       ? `${strike}, ${signed(ly.predatoryBonus)} to hit (Improved Predatory Strikes)` : strike);
@@ -175,7 +175,15 @@ async function postHybridSummary(actor, transformed, before, after, swapped) {
 /*  Portrait and token art                      */
 /* -------------------------------------------- */
 
-async function applyHybridArt(actor, form) {
+/** Changes of art run one after the other, so transforming and reverting in quick succession ends on the right one. */
+let swaps = Promise.resolve();
+function applyHybridArt(actor, form) {
+  const swap = swaps.then(() => swapArt(actor, form));
+  swaps = swap.catch(() => null);
+  return swap;
+}
+
+async function swapArt(actor, form) {
   const forms = bhFlag(actor, "forms") ?? {};
   const target = forms[form];
   if ( !forms.hybrid?.portrait && !forms.hybrid?.token ) return false;
@@ -262,9 +270,10 @@ async function rollBloodlust(actor) {
   const others = sceneTokens().filter(t => (t !== token) && !t.document.hidden && !t.actor.statuses.has("dead")
     && (t.actor.system.attributes?.hp?.value > 0));
   const nearest = Math.min(...others.map(t => distanceBetween(token, t)));
-  const closest = others.filter(t => distanceBetween(token, t) === nearest).map(t => `<strong>${escape(nameOf(t))}</strong>`);
-  const who = !token || !closest.length ? "the nearest creature"
-    : `the nearest creature, ${closest.join(" or ")}${closest.length > 1 ? " (the DM picks one)" : ""}`;
+  const closest = others.filter(t => distanceBetween(token, t) === nearest);
+  const pick = closest[Math.floor(Math.random() * closest.length)];
+  const who = !token || !pick ? "the nearest creature" : `the nearest creature, <strong>${escape(nameOf(pick))}</strong>${
+    closest.length > 1 ? ` (picked at random from ${closest.length} that are equally near)` : ""}`;
   await sayLine(actor, `Bloodlust${cause ? ` (automatic failure while ${cause})` : ""}`,
     `${escape(actor.name)} must move toward ${who}, and use the Attack action against it.`);
 }

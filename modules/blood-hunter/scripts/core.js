@@ -115,18 +115,26 @@ export async function useActivity(activity, { targets = [], auto = {}, options =
   return workflow?.aborted ? undefined : workflow;
 }
 
-/** Pick one of the weapons in hand and attack with it, for features that give an extra attack. */
-export async function attackWith(actor, title, { mode = null } = {}) {
+/**
+ * Pick one of the weapons in hand and attack with it, for features that give an extra attack.
+ * @param {string} [options.mode]   The attack mode to use.
+ * @param {Token[]} [options.at]    Who to attack, unless the player has targeted someone by then.
+ */
+export async function attackWith(actor, title, { mode = null, at = [] } = {}) {
   const weapons = actor.items.filter(i => (i.type === "weapon") && i.system.equipped && i.system.activities?.getByType("attack").length
     && ((i.system.identifier !== "ly-predatory-strikes") || bhFlag(actor, "lycanHybrid"))
     && (!mode || i.system.attackModes?.some(m => m.value === mode)));
   if ( !weapons.length ) return ui.notifications.warn(`You have no ${mode === "offhand" ? "light melee " : ""}weapon equipped.`);
-  if ( !targets().length ) ui.notifications.info("Target who you attack, then pick a weapon.");
+  const aimed = () => targets().length || at.length;
+  if ( !aimed() ) ui.notifications.info("Target who you attack, then pick a weapon.");
   const id = await choose(title, "<p>Which weapon do you attack with?</p>", weapons.map(w => ({ value: w.id, label: escape(w.name) })), {
-    always: !targets().length
+    always: !aimed()
   });
   const [attack] = weapons.find(w => w.id === id)?.system.activities.getByType("attack") ?? [];
-  if ( attack ) await attack.use(mode ? { midiOptions: { workflowOptions: { bloodHunterMode: mode } } } : {}, { configure: false });
+  if ( !attack ) return;
+  const usage = mode ? { midiOptions: { workflowOptions: { bloodHunterMode: mode } } } : {};
+  if ( !targets().length && at.length ) aim(usage, at);
+  await attack.use(usage, { configure: false });
 }
 
 // The activity here is a copy made for this one use, so the weapon's own attack mode doesn't change
@@ -160,10 +168,10 @@ export const beforeUse = fn => before.push(fn);
  */
 export const afterUse = (fn, { last = false } = {}) => (last ? afterAll : after).push(fn);
 
-Hooks.on("midi-qol.preTargeting", async ({ activity, token, config }) => {
+Hooks.on("midi-qol.preTargeting", async ({ activity, token, config, dialog }) => {
   for ( const fn of before ) {
     try {
-      if ( (await fn(activity, { token, workflow: config.workflow, config })) === false ) return false;
+      if ( (await fn(activity, { token, workflow: config.workflow, config, dialog })) === false ) return false;
     } catch(err) {
       report("A check before use failed", err);
     }
@@ -246,20 +254,22 @@ export function aim(config, tokens) {
  * @param {string} options.question
  * @param {number} [options.range]
  * @param {boolean} [options.friendly]  Whether it helps: list friends first, and the user too.
+ * @param {(actor: Actor) => string} [options.need]  Why a creature is a likely target, for a note in the list. Those come first.
  */
-export async function pickTarget(token, config, { title, question, range = Infinity, friendly = false }) {
+export async function pickTarget(token, config, { title, question, range = Infinity, friendly = false, need = () => "" }) {
   const aimed = [...(config.midiOptions?.targetsToUse?.size ? config.midiOptions.targetsToUse : targets())];
   if ( aimed.length === 1 ) return aimed[0];
   const rank = t => Number(isEnemy(token, t) === friendly);
   const nearby = aimed.length ? aimed : sceneTokens()
     .filter(t => (friendly || (t !== token)) && !t.document.hidden && (distanceBetween(token, t) <= range) && sees(token, t))
-    .sort((a, b) => (rank(a) - rank(b)) || (distanceBetween(token, a) - distanceBetween(token, b)));
+    .sort((a, b) => (Number(!need(a.actor)) - Number(!need(b.actor))) || (rank(a) - rank(b)) || (distanceBetween(token, a) - distanceBetween(token, b)));
   if ( !nearby.length ) {
     ui.notifications.warn(`Target the creature first.${Number.isFinite(range) ? ` There is nobody you can see within ${range} feet.` : ""}`);
     return null;
   }
   const id = await choose(title, `<p>${question}</p>`, nearby.map(t => ({
-    value: t.id, label: escape(nameOf(t)), hint: token ? `${Math.round(distanceBetween(token, t))} ft` : ""
+    value: t.id, label: escape(nameOf(t)),
+    hint: [need(t.actor), t === token ? "you" : token ? `${Math.round(distanceBetween(token, t))} ft` : ""].filter(Boolean).join(", ")
   })), { always: true });
   return nearby.find(t => t.id === id) ?? null;
 }
