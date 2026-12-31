@@ -39,7 +39,7 @@
   line-height: 1.25;
 }
 
-.blood-hunter-roll .blood-hunter-head {
+.midi-results .blood-hunter-roll .blood-hunter-head {
   display: flex;
   align-items: center;
   gap: 0.5rem;
@@ -55,16 +55,22 @@
   color: inherit;
   font: inherit;
   text-align: start;
+  text-transform: none;
   cursor: pointer;
 }
 
-.blood-hunter-roll .blood-hunter-head:is(:hover, :focus) {
+.midi-results .blood-hunter-roll .blood-hunter-head:is(:hover, :focus) {
   background: none;
   box-shadow: none;
   color: inherit;
 }
 
-.blood-hunter-roll .blood-hunter-head:focus-visible {
+/* Foundry turns the pointer off inside buttons, and this one shows why there is advantage */
+.midi-results .blood-hunter-head .midi-attribution-info {
+  pointer-events: auto;
+}
+
+.midi-results .blood-hunter-roll .blood-hunter-head:focus-visible {
   outline: 2px solid var(--blood-hunter-accent);
 }
 

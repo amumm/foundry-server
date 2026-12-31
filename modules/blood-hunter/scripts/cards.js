@@ -177,7 +177,8 @@ function shownTotal(blocks) {
   if ( !blocks.length ) return null;
   let total = 0;
   for ( const block of blocks ) {
-    if ( !block.querySelector(".dice-formula, .dice-tooltip") ) return null;
+    // Without the formula or the dice, the total is all this user should see
+    if ( !block.querySelector(".dice-formula") || !block.querySelector(".tooltip-part") ) return null;
     const shown = block.querySelector(".dice-total")?.textContent.trim();
     if ( !/^-?\d+$/.test(shown ?? "") ) return null;
     total += Number(shown);
@@ -204,7 +205,7 @@ function redrawAttack(message, html) {
   const rows = attackRows(roll);
   if ( !rows ) return null;
   const label = section.querySelector(".midi-roll-label");
-  const extra = label?.querySelector("i, [data-tooltip]") ?? null;
+  const extra = label?.querySelector(".midi-attribution-info") ?? null;
   const text = label?.textContent.trim() ?? "";
   const { isCritical, isFumble } = message.flags["midi-qol"] ?? {};
   const drawn = drawSection({
