@@ -23,6 +23,8 @@ function stamp(data, hunter, target) {
   const own = data.flags[MODULE_ID];
   const rollData = hunter.getRollData();
   own.source = lastingUuid(hunter);
+  // An immune creature doesn't fail saves for being stunned either
+  if ( data.statuses?.includes("stunned") && target.system.traits?.ci?.value.has("stunned") ) data.changes = [];
   if ( !own.live ) data.changes = (data.changes ?? []).map(c => ({ ...c, value: resolve(c.value, rollData) }));
   if ( !own.expires ) return data;
   const rounds = ["minute", "save"].includes(own.expires) ? 10 : Number(resolve(own.rounds ?? 1, rollData)) || 1;

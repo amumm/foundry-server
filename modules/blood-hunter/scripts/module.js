@@ -9,6 +9,7 @@ import { damageBonus } from "./dice.js";
 import { wrapAttackData, wrapUnarmedAbilities } from "./rolls.js";
 import { clearRites } from "./rites.js";
 import "./curses.js";
+import "./conditions.js";
 import { applyBrand } from "./brand.js";
 import "./ghostslayer.js";
 import { configureHybridForms } from "./lycan.js";

@@ -1,6 +1,6 @@
 import {
   EXPIRES, HEMO_DIE, HEMO_MOD, MODES, attackActivity, castActivity, damageActivity, damagePart, effect, feat, flagChange,
-  healActivity, html, makeId, naturalWeapon, range, recovery, ref, saveActivity, srdSpell, stats, targetCreature,
+  healActivity, html, makeId, naturalWeapon, range, recovery, ref, saveActivity, srdSpell, stats, stunnedSaves, targetCreature,
   targetNone, targetSelf, useActivity, useMaledict, usePactSlot, uses, utilityActivity
 } from "../lib/helpers.mjs";
 
@@ -358,6 +358,7 @@ function mutant() {
   const rune = "icons/magic/symbols/runes-star-pentagon-orange.webp";
   const stunned = effect("mu-brand-axiom:stunned", {
     name: "Brand of Axiom", img: rune, key: "axiom-stunned", expires: EXPIRES.sourceNextTurnEnd, statuses: ["stunned"],
+    changes: stunnedSaves(),
     description: "Forced back into its true form and stunned until the end of the blood hunter's next turn."
   });
   const feats = [

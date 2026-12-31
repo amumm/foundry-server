@@ -78,6 +78,9 @@ const change = ([key, mode, value, priority]) => ({
 
 export const flagChange = (flag, value = "1") => [`flags.midi-qol.${flag}`, CUSTOM, value];
 
+/** What being stunned does to a creature's own saves. The rest of what conditions do to rolls is in scripts/conditions.js. */
+export const stunnedSaves = () => ["str", "dex"].map(ability => flagChange(`fail.ability.save.${ability}`));
+
 /**
  * When an effect ends. Turn-based endings are tracked by the module itself (scripts/effects.js), with or without Times Up; "source" is the blood hunter and "target" is the creature carrying the effect.
  */

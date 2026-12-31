@@ -65,6 +65,10 @@ export function belowHalf(actor) {
   return (value >= 1) && (value < (effectiveMax / 2));
 }
 
+/** Unconscious, dying or dead. */
+export const isDown = actor => ((actor?.system?.attributes?.hp?.value ?? 1) <= 0)
+  || ["unconscious", "dead"].some(s => actor?.statuses?.has(s));
+
 /** Statuses a creature can't act or react with. */
 const HELPLESS = ["incapacitated", "stunned", "paralyzed", "petrified", "unconscious", "dead", "sleeping"];
 export const isHelpless = actor => ((actor?.system?.attributes?.hp?.value ?? 1) <= 0)
@@ -146,12 +150,12 @@ Hooks.on("midi-qol.preAttackRoll", workflow => {
   if ( mode ) workflow.activity.attackMode = mode;
 });
 
-/** Give a d20 test advantage. Set on the roll itself, because Midi-QOL replaces what the process is told. */
-export function giveAdvantage(config) {
-  config.advantage = true;
+/** Give a d20 test advantage or disadvantage. Set on the roll itself, because Midi-QOL replaces what the process is told. */
+export function setRollMode(config, mode) {
+  config[mode] = true;
   config.rolls ??= [{}];
   if ( !config.rolls.length ) config.rolls.push({});
-  for ( const roll of config.rolls ) roll.options = { ...(roll.options ?? {}), advantage: true };
+  for ( const roll of config.rolls ) roll.options = { ...(roll.options ?? {}), [mode]: true };
 }
 
 /* -------------------------------------------- */
@@ -273,6 +277,7 @@ export function distanceBetween(a, b) {
 
 /** Whether one token can see another. Assumes yes when it can't be worked out. */
 export function sees(a, b) {
+  if ( isDown(a?.actor) ) return false;
   try {
     return globalThis.MidiQOL?.canSee ? MidiQOL.canSee(a, b) !== false : true;
   } catch(err) {

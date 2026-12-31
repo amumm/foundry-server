@@ -2,9 +2,10 @@
  * Order of the Profane Soul: what each patron's Rite Focus does, Mystic Frenzy, and pact magic upkeep.
  */
 import {
-  MODES, MODULE_ID, afterAttackRoll, afterUse, aim, asPlayerOf, ask, attackWith, autoUse, beforeDamage, beforeUse, bhFlag, confirm,
+  BH_CLASS, MODES, MODULE_ID, afterAttackRoll, afterUse, aim, asPlayerOf, ask, attackWith, autoUse, beforeDamage, beforeUse, bhFlag, confirm,
   deleteEffects, distanceBetween, escape, feature, guarded, hasActiveRite, hasFeature, heal, hemocraft, isBH, isCondition, isEnemy,
-  midiConfig, nameOf, ownActivity, ownEffects, pause, pickCreatures, pickTarget, reactionTimeout, remote, report, riteOn, sceneTokens, setting, struck, targets, tokenFor, turnKey, useActivity
+  midiConfig, nameOf, ownActivity, ownEffects, pause, pickCreatures, pickTarget, reactionTimeout, remote, report, riteOn,
+  sceneTokens, setting, struck, targets, tokenFor, turnKey, useActivity
 } from "./core.js";
 import { canReact, maledictSpent, onCursed } from "./curses.js";
 import { rollHemocraftDie } from "./dice.js";
@@ -267,6 +268,12 @@ export async function matchCastingAbility(actor) {
   if ( (subclass?.type !== "subclass") || !actor.isOwner ) return;
   const { ability } = hemocraft(actor);
   if ( subclass.system.spellcasting.ability !== ability ) await subclass.update({ "system.spellcasting.ability": ability });
+  // What scrolls and the like are cast with, unless another class has a say in that
+  const { spellcasting } = actor.system.attributes;
+  if ( ["", null, "int", "wis"].includes(spellcasting) && (spellcasting !== ability)
+    && Object.keys(actor.spellcastingClasses).every(id => id === BH_CLASS) ) {
+    await actor.update({ "system.attributes.spellcasting": ability });
+  }
 }
 
 const isAbilityChoice = item => ["hemocraft-intelligence", "variant-hemocraft-wisdom"].includes(item.system.identifier);

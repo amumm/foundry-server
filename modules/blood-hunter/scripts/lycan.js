@@ -3,7 +3,7 @@
  */
 import {
   MODULE_ID, afterUse, beforeUse, belowHalf, bhFlag, bhLevel, confirm, deleteEffects, distanceBetween, escape, feature, guarded, hasFeature,
-  heal, isBH, list, nameOf, report, say, sayLine, sceneTokens, setting, targets, tokenFor, tokensOf, wearingHeavyArmor
+  heal, isBH, isDown, list, nameOf, report, say, sayLine, sceneTokens, setting, targets, tokenFor, tokensOf, wearingHeavyArmor
 } from "./core.js";
 import { isHybrid, isHybridEffect, lycanData } from "./data.js";
 import { applyEffect, onTurnStart } from "./effects.js";
@@ -62,7 +62,7 @@ Hooks.on("dnd5e.preRollDamageV2", config => {
 });
 
 const revertIfDown = async actor => {
-  const down = (actor.system.attributes?.hp?.value <= 0) || ["unconscious", "dead"].some(s => actor.statuses.has(s));
+  const down = isDown(actor);
   if ( down ) await deleteEffects(hybridEffects(actor));
 };
 

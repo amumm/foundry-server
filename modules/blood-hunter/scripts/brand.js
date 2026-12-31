@@ -8,7 +8,7 @@ import {
 } from "./core.js";
 import { isHybrid } from "./data.js";
 import { applyEffect, hasEffect, hunterOf } from "./effects.js";
-import { onHandSave } from "./saves.js";
+import { onCardSave, onHandSave } from "./saves.js";
 
 const BRAND = "brand-of-castigation";
 const RETALIATION = "Brand of Castigation";
@@ -158,25 +158,45 @@ export function hurtBy(workflow) {
   return hit.filter(t => t.actor);
 }
 
-afterUse(async workflow => {
-  const attacker = workflow.actor;
-  const brands = ownEffects(attacker, "branded");
-  // A brand answers what a creature does, not another brand, or two blood hunters who branded each other would never stop
-  if ( !brands.length || (dealtFor(workflow) === RETALIATION) ) return;
-  const hurt = hurtBy(workflow);
-  const attackerToken = tokenFor(attacker) ?? workflow.token;
-  if ( !hurt.length || !attackerToken ) return;
+/** Branded creatures' cards with damage that a save avoids, while the saves are still to be rolled by hand. By message id. */
+const undecided = new Map();
 
-  for ( const brand of brands ) {
+afterUse(async workflow => {
+  const { actor: attacker, activity } = workflow;
+  // A brand answers what a creature does, not another brand, or two blood hunters who branded each other would never stop
+  if ( !ownEffects(attacker, "branded").length || (dealtFor(workflow) === RETALIATION) ) return;
+  const attackerToken = tokenFor(attacker) ?? workflow.token;
+  if ( !attackerToken ) return;
+  if ( !checksSaves() && workflow.hasSave && !activity.attack && (activity.damage?.onSave === "none") ) {
+    if ( damageRolled(workflow) && workflow.chatCard ) undecided.set(workflow.chatCard.id, attackerToken);
+  }
+  else await retaliate(attackerToken, hurtBy(workflow));
+});
+
+onCardSave(async ({ card, token, saved }) => {
+  const attacker = undecided.get(card.id);
+  if ( saved || !attacker ) return;
+  // Once for the whole spell, even if several creatures fail at the same time
+  undecided.delete(card.id);
+  if ( !(await retaliate(attacker, [token])) ) undecided.set(card.id, attacker);
+});
+
+/** The brands on a creature answer the damage it did, if that was to their blood hunter or somebody near them. Resolves to whether any did. */
+async function retaliate(attackerToken, hurt) {
+  let answered = false;
+  if ( !hurt.length ) return answered;
+  for ( const brand of ownEffects(attackerToken.actor, "branded") ) {
     const hunter = hunterOf(brand);
     const hunterToken = tokenFor(hunter);
     if ( !hunterToken ) continue;
     const near = t => (t !== attackerToken) && (distanceBetween(t, hunterToken) <= 5) && sees(hunterToken, t);
     if ( !hurt.some(t => (t === hunterToken) || (t.actor === hunter) || near(t)) ) continue;
     const mult = Number(hunter.system.scale?.[BH_CLASS]?.["brand-mult"]?.value ?? 1) || 1;
+    answered = true;
     await dealDamage(hunter, attackerToken, Math.max(1, hemocraft(hunter).mod) * mult, "psychic", RETALIATION);
   }
-});
+  return answered;
+}
 
 /* -------------------------------------------- */
 /*  Brand of Tethering (13)                     */
@@ -257,9 +277,10 @@ afterUse(async workflow => {
   if ( checksSaves() ) for ( const token of workflow.failedSaves ?? [] ) await revert(hunter, item, token);
 });
 
-onHandSave(async ({ hunter, item, activity, token, saved }) => {
-  if ( saved ) return;
+onHandSave(async ({ hunter, item, activity, token, saved, undo }) => {
   const { identifier } = item.system;
+  if ( undo && (identifier === "mu-brand-axiom") ) await deleteEffects(ownEffects(token.actor, "axiom-stunned", hunter));
+  if ( saved ) return;
   if ( identifier === "mu-brand-axiom" ) await revert(hunter, hunter.items.get(item.id), token);
   else if ( (identifier === "brand-of-tethering") && (activity?.name === "Tether") ) await staysPut(hunter, token);
 });

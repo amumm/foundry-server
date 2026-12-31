@@ -1,6 +1,6 @@
 import {
   EXPIRES, MODES, damageActivity, damagePart, effect, feat, flagChange, html, hpCost, noMovement, range,
-  saveActivity, saveEnds, targetCreature, targetEach, targetSelf, useActivity, useMaledict, recovery, utilityActivity
+  saveActivity, saveEnds, stunnedSaves, targetCreature, targetEach, targetSelf, useActivity, useMaledict, recovery, utilityActivity
 } from "../lib/helpers.mjs";
 
 const { ADD, OVERRIDE } = MODES;
@@ -175,7 +175,7 @@ export default function curseDocs() {
   const stunned = effect("curse-exorcist:stunned", {
     name: "Exorcist's Backlash", img: "icons/magic/holy/prayer-hands-glowing-yellow.webp", key: "curse-exorcist-backlash",
     description: "Stunned until the end of the blood hunter's next turn.",
-    expires: EXPIRES.sourceNextTurnEnd, statuses: ["stunned"]
+    expires: EXPIRES.sourceNextTurnEnd, statuses: ["stunned"], changes: stunnedSaves()
   });
   docs.push(curse("exorcist", "curse-exorcist", {
     name: "Blood Curse of the Exorcist",
@@ -307,7 +307,7 @@ export default function curseDocs() {
       frightened,
       effect("curse-howl:stun", {
         name: "Howl: Stunned", img: howlImg, key: "curse-howl-stunned", expires: EXPIRES.sourceNextTurnEnd,
-        description: "Failed the save by 5 or more.", statuses: ["stunned"]
+        description: "Failed the save by 5 or more.", statuses: ["stunned"], changes: stunnedSaves()
       }),
       effect("curse-howl:immune", {
         name: "Immune to the Howl", img: howlImg, key: "curse-howl-immune", duration: { seconds: 86400 },

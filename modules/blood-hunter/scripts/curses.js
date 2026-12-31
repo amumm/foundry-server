@@ -3,9 +3,9 @@
  */
 import {
   MODES, MODULE_ID, afterAttackRoll, afterUse, aim, asGM, asPlayerOf, ask, autoUse, beforeDamage, beforeUse, bhFlag, checksSaves, choose,
-  confirm, cureEffects, damageRolled, dealDamage, deleteEffects, distanceBetween, escape, feature, giveAdvantage, guarded, hemocraft, isBH, isBloodless,
+  confirm, cureEffects, damageRolled, dealDamage, deleteEffects, distanceBetween, escape, feature, guarded, hemocraft, isBH, isBloodless,
   isEnemy, isHelpless, lacksGM, list, midiConfig, named, nameOf, note, ownActivity, ownEffects, pause, pickCreatures, pickTarget, playerOf,
-  reactionTimeout, remote, report, sayLine, sceneTokens, sees, setting, struck, targets, tokenFor, turnKey, updateEffect, useActivity
+  reactionTimeout, remote, report, sayLine, sceneTokens, sees, setRollMode, setting, struck, targets, tokenFor, turnKey, updateEffect, useActivity
 } from "./core.js";
 import { applyEffect, hasEffect, hunterOf, onTurnStart } from "./effects.js";
 import { rollHemocraftDie, sanguineReroll } from "./dice.js";
@@ -397,7 +397,7 @@ const SPECIAL = {
 /*  Saves rolled by hand                        */
 /* -------------------------------------------- */
 
-onHandSave(async ({ hunter, item, activity, token, total, dc, saved, undo }) => {
+onHandSave(async ({ card, hunter, item, activity, token, total, dc, saved, undo }) => {
   const own = hunter.items.get(item.id);
   const { actor } = token;
   const slug = bhFlag(activity, "curse");
@@ -416,11 +416,17 @@ onHandSave(async ({ hunter, item, activity, token, total, dc, saved, undo }) => 
     if ( !saved ) await applyEffect(hunter, own, "curse-exorcist-backlash", actor);
     else if ( undo ) await lift("curse-exorcist-backlash");
   }
-  else if ( saved ) {
-    const over = ownEffects(actor, (key, effect) => key.startsWith("curse-") && repeats(effect, item), hunter);
-    if ( !over.length ) return;
-    await deleteEffects(over);
-    await sayLine(hunter, item.name, `${escape(nameOf(token))} makes the save, and the curse ends.`);
+  else {
+    const curses = ownEffects(actor, (key, effect) => key.startsWith("curse-") && repeats(effect, item), hunter);
+    if ( !curses.length ) return;
+    if ( saved ) {
+      await deleteEffects(curses);
+      await sayLine(hunter, item.name, `${escape(nameOf(token))} makes the save, and the curse ends.`);
+    }
+    // Midi-QOL rolls the damage and then neither deals it nor leaves a button for it, if it is set to deal damage but not check saves
+    else if ( (midiConfig().autoApplyDamage !== "none") && curses.some(e => bhFlag(e, "key") === "curse-corrosion-amplified") ) {
+      await dealDamage(hunter, token, card.flags["midi-qol"]?.damageTotal ?? "4d6", "necrotic", item.name);
+    }
   }
 });
 
@@ -775,7 +781,7 @@ Hooks.on("dnd5e.preRollSkill", config => {
     const mine = sceneTokens().filter(t => hasEffect(t.actor, "curse-anxious", config.subject));
     if ( mine.length === 1 ) against = mine;
   }
-  if ( against.some(t => hasEffect(t.actor, "curse-anxious")) ) giveAdvantage(config);
+  if ( against.some(t => hasEffect(t.actor, "curse-anxious")) ) setRollMode(config, "advantage");
 });
 
 // Midi-QOL doesn't clear effects after concentration saves, so do it here
