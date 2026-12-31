@@ -183,20 +183,22 @@ function applyHybridArt(actor, form) {
   return swap;
 }
 
+const isPicked = art => !!(art?.portrait || art?.token);
+
+/** While they are transformed, "before" holds what they looked like, to go back to if no normal art was picked. */
 async function swapArt(actor, form) {
-  const forms = bhFlag(actor, "forms") ?? {};
-  const target = forms[form];
-  if ( !forms.hybrid?.portrait && !forms.hybrid?.token ) return false;
-  if ( !target?.portrait && !target?.token ) return false;
-  if ( !actor.isOwner ) return false;
+  const { hybrid, normal, before } = bhFlag(actor, "forms") ?? {};
+  if ( !actor.isOwner || (!isPicked(hybrid) && !before) ) return false;
+  const target = form === "hybrid" ? hybrid : isPicked(normal) ? normal : before;
+  if ( !isPicked(target) ) return false;
 
   const tokenSrc = target.token || target.portrait;
   const update = {};
-  // No normal art was picked, so what they look like now is what to go back to
-  if ( (form === "hybrid") && !forms.normal?.portrait && !forms.normal?.token ) {
-    const now = { portrait: actor.img, token: tokensOf(actor)[0]?._source.texture.src ?? actor.prototypeToken.texture.src };
-    if ( (now.token !== tokenSrc) || (target.portrait && (now.portrait !== target.portrait)) ) update[`flags.${MODULE_ID}.forms.normal`] = now;
+  if ( (form === "hybrid") && !before ) {
+    const token = tokensOf(actor)[0]?._source.texture.src ?? actor.prototypeToken.texture.src;
+    update[`flags.${MODULE_ID}.forms.before`] = { portrait: actor.img, token };
   }
+  else if ( (form === "normal") && before ) update[`flags.${MODULE_ID}.forms.-=before`] = null;
   if ( target.portrait ) update.img = target.portrait;
   if ( tokenSrc ) update["prototypeToken.texture.src"] = tokenSrc;
   await actor.update(update);

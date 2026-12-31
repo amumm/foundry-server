@@ -222,7 +222,8 @@ function leaves(activity) {
 beforeUse(async activity => {
   const actor = activity.actor;
   const hunters = ownEffects(actor, "branded").map(hunterOf).filter(h => hasFeature(h, "brand-of-tethering"));
-  if ( !hunters.length || !leaves(activity) ) return;
+  // A feature that casts a spell comes by here twice: for itself, then for the spell. The spell is the one that counts.
+  if ( !hunters.length || (activity.type === "cast") || !leaves(activity) ) return;
   const token = tokenFor(actor);
   if ( !token ) return;
   for ( const hunter of hunters ) {
