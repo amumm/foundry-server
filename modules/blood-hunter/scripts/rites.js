@@ -35,7 +35,7 @@ beforeUse(async activity => {
     ui.notifications.warn(`${actor.name} doesn't know any crimson rites. They are chosen when you gain Crimson Rite at 2nd level.`);
     return false;
   }
-  const id = await choose("Crimson Rite", "<p>Which rite do you activate?</p>", rites.map(r => ({ value: r.id, label: escape(r.name) })));
+  const id = await choose("Crimson Rite", "<p>Which rite do you activate?</p>", rites.map(r => ({ value: r.id, label: r.name, img: r.img })));
   if ( id ) useActivity(startOf(actor.items.get(id))).catch(err => report("Activating a rite failed", err));
   return false;
 });
@@ -52,7 +52,7 @@ beforeUse(async (activity, { workflow }) => {
   }
   const slug = activity.item.system.identifier.slice("rite-".length);
   const id = await choose(activity.item.name, "<p>Which weapon gets the rite?</p>", weapons.map(w => ({
-    value: w.id, label: escape(w._source.name), hint: riteOn(w) ? `replaces ${riteOn(w).name.replace(" (Enchantment)", "")}` : ""
+    value: w.id, label: w._source.name, img: w.img, hint: riteOn(w) ? `replaces ${riteOn(w).name.replace(" (Enchantment)", "")}` : ""
   })));
   if ( !id ) return false;
   const weapon = actor.items.get(id);
@@ -71,7 +71,10 @@ afterUse(async workflow => {
   const profile = activity?.effects[0]?._id;
   // Foundry forgets an effect on a weapon that an unlinked token still shares with its actor, so give the token its own copy
   if ( workflow.actor.isToken ) await weapon.setFlag(MODULE_ID, "ownCopy", true);
-  if ( profile ) await activity.applyEnchantment(profile, weapon, { chatMessage: workflow.chatCard, strict: false });
+  if ( !profile ) return;
+  // Before the new one, or the chat card names the weapon with both
+  await clearRites(workflow.actor, [weapon]);
+  await activity.applyEnchantment(profile, weapon, { chatMessage: workflow.chatCard, strict: false });
 });
 
 /** A weapon holds one rite at a time. */
@@ -118,13 +121,13 @@ afterUse(async ({ actor, activity }) => {
   const weapons = riteWeapons(actor);
   if ( !weapons.length ) return ui.notifications.info(`${actor.name} has no active crimson rites.`);
   const choice = weapons.length === 1 ? weapons[0].id : await choose("End a Rite", "<p>Which rite ends?</p>", [
-    ...weapons.map(w => ({ value: w.id, label: escape(w.name) })), { value: "all", label: "All of them" }
+    ...weapons.map(w => ({ value: w.id, label: w.name, img: w.img })), { value: "all", label: "All of them" }
   ]);
   if ( !choice ) return;
   const ended = choice === "all" ? weapons : [actor.items.get(choice)];
   const names = ended.map(w => escape(w.name)).join(", ");
   await clearRites(actor, ended);
-  await sayLine(actor, "Crimson Rite", `the rite ends on ${names}.`);
+  await sayLine(actor, "Crimson Rite", `The rite ends on ${names}.`);
 });
 
 Hooks.on("dnd5e.restCompleted", guarded("Ending rites on a rest", async (actor, result) => {

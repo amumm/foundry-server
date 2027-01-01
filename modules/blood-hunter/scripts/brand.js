@@ -53,7 +53,7 @@ export async function applyBrand(hunter, token) {
   await cureEffects(illusions);
   await applyEffect(hunter, item, "branded", token.actor, { changes, description: base + note });
   await sayLine(hunter, RETALIATION, `${escape(nameOf(token))} is branded.`);
-  if ( illusions.length ) await sayLine(hunter, "Brand of Axiom", `${escape(nameOf(token))} loses ${named(illusions).join(", ")}.`);
+  if ( illusions.length ) await sayLine(hunter, "Brand of Axiom", `${escape(nameOf(token))} loses ${escape(named(illusions).join(", "))}.`);
   if ( hasFeature(hunter, "mu-brand-axiom") && isTransformed(token.actor) ) await forceTrueForm(hunter, token);
 }
 
@@ -84,14 +84,14 @@ afterUse(async workflow => {
   }
   else if ( activity.name === "Dismiss Brand" ) {
     const count = await asGM("clearBrands", hunter.uuid);
-    await sayLine(hunter, RETALIATION, count ? "the brand fades." : "there is no brand to dismiss.");
+    await sayLine(hunter, RETALIATION, count ? "The brand fades." : "There is no brand to dismiss.");
   }
   else if ( activity.name === "Sense Brand" ) {
     const mine = tokenFor(hunter);
     const branded = sceneTokens().find(t => isBranded(t.actor, hunter));
     await sayLine(hunter, RETALIATION, branded && mine
-      ? `the brand on ${escape(nameOf(branded))} lies to the ${direction(mine, branded)}.`
-      : "your brand is on nobody in this scene.", { whisper: [game.user.id, ...game.users.filter(u => u.isGM).map(u => u.id)] });
+      ? `The brand on ${escape(nameOf(branded))} lies to the ${direction(mine, branded)}.`
+      : "Your brand is on nobody in this scene.", { whisper: [game.user.id, ...game.users.filter(u => u.isGM).map(u => u.id)] });
   }
 });
 

@@ -3,10 +3,34 @@
  */
 import {
   MODULE_ID, afterUse, asPlayerOf, beforeUse, bhFlag, confirm, creatureType, damageRolled, escape, feature, guarded,
-  hasActiveRite, hasFeature, hemocraft, isBH, note, ownEffects, reactionTimeout, remote, report, riteOn, say,
-  sayLine, struck, turnKey, updateEffect
+  hasActiveRite, hasFeature, hemocraft, hitPointRows, hitPoints, imageOf, isBH, note, ownEffects, reactionTimeout, remote, report,
+  riteOn, sayCard, sayLine, struck, turnKey, updateEffect
 } from "./core.js";
 import { isHybrid, lycanData } from "./data.js";
+import { drawCard } from "./receipt.js";
+
+/* -------------------------------------------- */
+/*  Dice in chat                                */
+/* -------------------------------------------- */
+
+/** A line with a hemocraft die, or with both when it was rerolled. The one that doesn't count is crossed out. */
+function dieRow(faces, value, { again = null, wantHigh = true } = {}) {
+  const better = (again !== null) && (wantHigh ? (again > value) : (again < value));
+  const results = [{ result: value, active: !better }, ...(again === null ? [] : [{ result: again, active: better }])];
+  return { label: "Hemocraft die", note: `1d${faces}`, die: { faces, results } };
+}
+
+/** Show a roll to everyone. Resolves to the message and what is on its card. */
+async function postRoll(actor, roll, card) {
+  card = { img: imageOf(actor, card.title), ...card };
+  const message = await roll.toMessage({ speaker: ChatMessage.getSpeaker({ actor }), content: drawCard(card) },
+    { rollMode: CONST.DICE_ROLL_MODES.PUBLIC });
+  return { message, card };
+}
+
+/** Change what is on a roll's card. */
+const redraw = ({ message, card }, changes) => message?.update({ content: drawCard({ ...card, ...changes }) })
+  .catch(err => report("Changing a roll's card failed", err));
 
 /* -------------------------------------------- */
 /*  Sanguine Mastery                            */
@@ -21,37 +45,51 @@ function canReroll(actor) {
 
 remote("offerReroll", async (actorUuid, title, content) => {
   const actor = fromUuidSync(actorUuid);
-  const yes = await confirm("Sanguine Mastery", `<p><strong>${title}:</strong> ${content}</p><p>Reroll it and use either
+  const yes = await confirm("Sanguine Mastery", `<p><strong>${escape(title)}:</strong> ${content}</p><p>Reroll it and use either
     roll? You can do this once per turn.</p>`, { yes: "Reroll", no: "Keep it", timeout: reactionTimeout() });
   if ( yes && turnKey() ) await actor.setFlag(MODULE_ID, "sanguineTurn", turnKey());
   return yes;
 });
 
-/** Offer the once-per-turn reroll when it is likely to help. Resolves to the new number, or null. */
-export async function sanguineReroll(actor, { title, value, faces, wantHigh }) {
+/** Offer the once-per-turn reroll when it is likely to help. Resolves to the new number and its message, or null. */
+async function offerReroll(actor, { title, value, faces, wantHigh }) {
   const poor = wantHigh ? (value <= faces / 2) : (value > faces / 2);
   if ( !poor || !canReroll(actor) ) return null;
   if ( !(await asPlayerOf(actor, "offerReroll", actor.uuid, title, `your hemocraft die came up ${value} on a d${faces}.`)) ) return null;
   const roll = await new Roll(`1d${faces}`).evaluate();
-  await roll.toMessage({
-    speaker: ChatMessage.getSpeaker({ actor }),
-    flavor: `<strong>Sanguine Mastery</strong><br>${title}: ${value} rerolled to ${roll.total}, using ${
-      wantHigh ? Math.max(value, roll.total) : Math.min(value, roll.total)}`
-  }, { rollMode: CONST.DICE_ROLL_MODES.PUBLIC });
-  return roll.total;
+  return { number: roll.total, ...await postRoll(actor, roll, {
+    title: "Sanguine Mastery", subtitle: title, total: (wantHigh ? Math.max : Math.min)(value, roll.total),
+    rows: [dieRow(faces, value, { again: roll.total, wantHigh })]
+  }) };
 }
 
-/** Roll one hemocraft die in chat for something other than weapon damage. Resolves to the number to use. */
-export async function rollHemocraftDie(actor, title, { wantHigh = true, flavor = () => "" } = {}) {
+/** The same, for a die that is shown elsewhere. Resolves to the new number, or null. */
+export const sanguineReroll = async (actor, roll) => (await offerReroll(actor, roll))?.number ?? null;
+
+/**
+ * Roll one hemocraft die in chat for something other than weapon damage. Resolves to the number to use.
+ * @param {Actor} actor
+ * @param {string} title
+ * @param {object} [options]
+ * @param {string} [options.subtitle]
+ * @param {string} [options.img]
+ * @param {boolean} [options.wantHigh]
+ * @param {(n: number) => string} [options.remark]        What the number means, as HTML.
+ * @param {(n: number) => Promise<object[]>} [options.use]  Does what the die is for. Resolves to lines for the card.
+ */
+export async function rollHemocraftDie(actor, title, { subtitle, img, wantHigh = true, remark = () => "", use = () => [] } = {}) {
   const { die, faces } = hemocraft(actor);
   const roll = await new Roll(die).evaluate();
-  await roll.toMessage({
-    speaker: ChatMessage.getSpeaker({ actor }),
-    flavor: `<strong>${title}</strong>${flavor(roll.total) ? `<br>${flavor(roll.total)}` : ""}`
-  }, { rollMode: CONST.DICE_ROLL_MODES.PUBLIC });
-  const again = await sanguineReroll(actor, { title, value: roll.total, faces, wantHigh });
-  if ( again === null ) return roll.total;
-  return wantHigh ? Math.max(again, roll.total) : Math.min(again, roll.total);
+  const first = await postRoll(actor, roll, {
+    title, subtitle, total: roll.total, rows: [dieRow(faces, roll.total)], ...(img ? { img } : {})
+  });
+  const again = await offerReroll(actor, { title, value: roll.total, faces, wantHigh });
+  if ( again ) await redraw(first, { total: "", notes: ["Rerolled with Sanguine Mastery."] });
+  // What came of it goes on the last of the two, now that the number is final
+  const { card } = again ?? first;
+  const rows = await use(card.total);
+  await redraw(again ?? first, { rows: [...card.rows, ...rows], notes: [remark(card.total)] });
+  return card.total;
 }
 
 /* -------------------------------------------- */
@@ -116,18 +154,16 @@ Hooks.on("dnd5e.postActivityConsumption", (activity, usageConfig) => {
 const UNREDUCED = { ignore: true, midi: { noCalc: true } };
 
 async function payHemocraft(activity) {
-  const actor = activity.actor;
-  const total = await rollHemocraftDie(actor, `Hemocraft Penalty (${escape(activity.item.name)})`, {
-    wantHigh: false,
-    flavor: n => `${escape(actor.name)} takes ${n} necrotic damage. This can't be reduced.`
+  const { actor, item } = activity;
+  await rollHemocraftDie(actor, "Hemocraft Penalty", {
+    subtitle: item.name, img: item.img, wantHigh: false,
+    remark: () => "Necrotic damage that can't be reduced.",
+    use: async total => {
+      const before = hitPoints(actor);
+      await actor.applyDamage([{ value: total, type: "necrotic" }], UNREDUCED);
+      return hitPointRows(actor, before);
+    }
   });
-  const hp = actor.system.attributes.hp;
-  const before = { value: hp.value, temp: hp.temp ?? 0 };
-  await actor.applyDamage([{ value: total, type: "necrotic" }], UNREDUCED);
-  const lost = before.value - actor.system.attributes.hp.value;
-  const absorbed = before.temp - (actor.system.attributes.hp.temp ?? 0);
-  await sayLine(actor, "Hit points", `${before.value} → ${actor.system.attributes.hp.value}`
-    + (absorbed > 0 ? ` (${absorbed} from temporary hit points)` : "") + (lost || absorbed ? "" : " (no change)"));
 }
 
 /* -------------------------------------------- */
@@ -261,14 +297,14 @@ Hooks.on("midi-qol.DamageRollComplete", guarded("Rite dice", async workflow => {
   const { faces } = hemocraft(actor);
   const dice = hemocraftDice(workflow, rite, faces);
   if ( !dice.length ) return;
-  const lines = [];
+  const rows = [];
 
   if ( (bhFlag(rite, "rite") === "flame") && hasFeature(actor, "patron-fiend") ) {
     for ( const die of dice.filter(d => d.result.result <= 2) ) {
       const old = die.result.result;
       const { total } = await new Roll(`1d${faces}`).evaluate();
       useReroll(die, total);
-      lines.push(`Rite Focus (The Fiend): ${old} rerolled to ${total}`);
+      rows.push(dieRow(faces, old, { again: total }));
     }
   }
 
@@ -279,10 +315,12 @@ Hooks.on("midi-qol.DamageRollComplete", guarded("Rite dice", async workflow => {
   }) : null;
   if ( again !== null ) useReroll(worst, again);
 
-  if ( !lines.length && (again === null) ) return;
+  if ( !rows.length && (again === null) ) return;
   await workflow.setDamageRolls(workflow.damageRolls);
   if ( workflow.bonusDamageRolls?.length ) await workflow.setBonusDamageRolls(workflow.bonusDamageRolls);
-  if ( lines.length ) await say(actor, lines.map(l => `<p>${l}</p>`).join(""));
+  if ( rows.length ) await sayCard(actor, {
+    title: "Rite Focus: The Fiend", subtitle: "A 1 or 2 on a hemocraft die is rerolled", img: feature(actor, "patron-fiend").img, rows
+  });
 }));
 
 /* -------------------------------------------- */

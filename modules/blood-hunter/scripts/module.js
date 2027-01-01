@@ -15,6 +15,7 @@ import "./ghostslayer.js";
 import { configureHybridForms } from "./lycan.js";
 import "./mutant.js";
 import "./profane.js";
+import "./cards.js";
 import { registerSettings } from "./settings.js";
 import { syncActor } from "./sync.js";
 import { wrapChoices } from "./choices.js";

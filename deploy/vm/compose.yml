@@ -2,6 +2,9 @@ services:
   foundry:
     image: ${FOUNDRY_IMAGE}
     container_name: foundry
+    # Foundry's license is signed for this name. Without it, every new container
+    # gets a new name and Foundry asks for the license again. Don't change it.
+    hostname: 879d5595085c
     restart: unless-stopped
     stop_grace_period: 30s
     environment:

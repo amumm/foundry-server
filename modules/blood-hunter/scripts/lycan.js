@@ -2,13 +2,13 @@
  * Order of the Lycan: hybrid form, its art, Lycan Regeneration and Bloodlust.
  */
 import {
-  MODULE_ID, afterUse, beforeUse, belowHalf, bhFlag, bhLevel, confirm, deleteEffects, distanceBetween, escape, feature, guarded, hasFeature,
-  heal, isBH, isDown, list, nameOf, report, say, sayLine, sceneTokens, setting, targets, tokenFor, tokensOf, wearingHeavyArmor
+  MODULE_ID, afterUse, askForm, beforeUse, belowHalf, bhFlag, bhLevel, confirm, deleteEffects, distanceBetween, escape, feature, guarded, hasFeature,
+  heal, isBH, isDown, nameOf, report, sayCard, sceneTokens, setting, targets, tokenFor, tokensOf, wearingHeavyArmor
 } from "./core.js";
 import { isHybrid, isHybridEffect, lycanData } from "./data.js";
 import { applyEffect, onTurnStart } from "./effects.js";
+import { signed } from "./receipt.js";
 
-const signed = n => (n >= 0 ? `+${n}` : `${n}`);
 const HYBRID = "ly-hybrid-transformation";
 const STRIKES = "ly-predatory-strikes";
 
@@ -134,41 +134,41 @@ async function onHybridChange(actor, transformed) {
 
 async function postHybridSummary(actor, transformed, before, after, swapped) {
   const ly = lycanData(actor);
-  const ac = actor.system.attributes.ac;
-  const lines = [];
-  const change = (label, a, b, suffix = "") => {
-    if ( (a === undefined) || (a === b) ) return `${label} ${b}${suffix}`;
-    return `${label} ${a}${suffix} → <strong>${b}${suffix}</strong>`;
-  };
-  lines.push(change("AC", before.ac, after.ac) + (transformed ? ` (Resilient Hide ${signed(ly.resilientHide)})` : ""));
-  lines.push(change("Speed", before.speed, after.speed, " ft")
-    + ((transformed && (setting("stalkerSpeedMode", "always") === "hybrid") && hasFeature(actor, "ly-stalkers-prowess"))
-      ? " (Stalker's Prowess +10)" : ""));
-  if ( transformed ) {
-    lines.push(`Feral Might: ${signed(ly.feralMight)} melee damage, advantage on Strength checks and saves`);
-    lines.push("Resilient Hide: resistance to bludgeoning, piercing and slashing that isn't magical or silvered");
-    const strike = `Predatory Strikes: ${ly.strikeDie} slashing or bludgeoning`;
-    lines.push(ly.predatoryBonus && hasFeature(actor, "ly-stalkers-prowess")
-      ? `${strike}, ${signed(ly.predatoryBonus)} to hit (Improved Predatory Strikes)` : strike);
-  }
+  const flat = actor.system.attributes.ac.calc === "flat";
+  const prowess = hasFeature(actor, "ly-stalkers-prowess");
+  const change = (label, key, unit = "", note = "") => ({
+    label, note, value: `${after[key]}${unit}`, was: [undefined, after[key]].includes(before[key]) ? null : before[key]
+  });
+  const rows = [
+    change("AC", "ac", "", transformed && ly.resilientHide && !flat ? `Resilient Hide ${signed(ly.resilientHide)}` : ""),
+    change("Speed", "speed", " ft", transformed && prowess && (setting("stalkerSpeedMode", "always") === "hybrid") ? "Stalker's Prowess +10" : "")
+  ];
+  if ( transformed ) rows.push(
+    { label: "Feral Might", value: `${signed(ly.feralMight)} melee damage`, ours: true, detail: "Advantage on Strength checks and saves" },
+    { label: "Resilient Hide", value: "Resistance", ours: true,
+      detail: "Bludgeoning, piercing and slashing that isn't magical or silvered" },
+    { label: "Predatory Strikes", value: ly.strikeDie, ours: true, detail: `Slashing or bludgeoning${
+      ly.predatoryBonus && prowess ? `, ${signed(ly.predatoryBonus)} to hit (Improved Predatory Strikes)` : ""}` }
+  );
 
-  const warnings = [];
-  if ( transformed && (ac.calc === "flat") ) {
-    warnings.push("Your AC is set to <em>Flat</em> on the sheet, which ignores bonuses, so Resilient Hide can't apply. "
+  const notes = [];
+  if ( transformed && flat ) {
+    notes.push("Your AC is set to <em>Flat</em> on the sheet, which ignores bonuses, so Resilient Hide can't apply. "
       + "Switch the AC calculation to Equipped Armor or Natural Armor.");
   }
-  if ( transformed && wearingHeavyArmor(actor) ) warnings.push("You are wearing heavy armor, so Resilient Hide gives no AC.");
+  if ( transformed && wearingHeavyArmor(actor) ) notes.push("You are wearing heavy armor, so Resilient Hide gives no AC.");
   if ( transformed && !actor.items.some(i => i.system.identifier === "ly-predatory-strikes") ) {
-    warnings.push("Predatory Strikes isn't on your sheet yet. Ask the GM to pick <em>Update Blood Hunter Features</em> "
+    notes.push("Predatory Strikes isn't on your sheet yet. Ask the GM to pick <em>Update Blood Hunter Features</em> "
       + "in the \u22ee menu at the top of your sheet.");
   }
   if ( !swapped && hasFeature(actor, "ly-hybrid-transformation") && !bhFlag(actor, "forms")?.hybrid ) {
-    warnings.push("Set your hybrid and normal art with <em>Hybrid Forms</em> in the \u22ee menu at the top of your sheet to swap "
+    notes.push("Set your hybrid and normal art with <em>Hybrid Forms</em> in the \u22ee menu at the top of your sheet to swap "
       + "your portrait and token automatically.");
   }
-
-  const title = transformed ? `${escape(actor.name)} transforms into hybrid form` : `${escape(actor.name)} reverts to normal form`;
-  await say(actor, `<p><strong>${title}</strong></p>${list(lines)}${warnings.map(w => `<p><em>Note:</em> ${w}</p>`).join("")}`);
+  await sayCard(actor, {
+    title: "Hybrid Transformation", rows, notes,
+    text: `${escape(actor.name)} ${transformed ? "transforms into hybrid form" : "reverts to normal form"}.`
+  });
 }
 
 /* -------------------------------------------- */
@@ -212,7 +212,6 @@ async function swapArt(actor, form) {
 
 export async function configureHybridForms(actor) {
   if ( !actor?.isOwner ) return;
-  const DialogV2 = foundry.applications.api.DialogV2;
   const forms = foundry.utils.deepClone(bhFlag(actor, "forms") ?? {});
   const currentToken = actor.prototypeToken?.texture?.src ?? "";
   // Nothing configured yet: assume the current art is the hybrid (bear) form.
@@ -233,12 +232,8 @@ export async function configureHybridForms(actor) {
       ${field("hybrid.portrait", "Portrait", forms.hybrid?.portrait)}
       ${field("hybrid.token", "Token", forms.hybrid?.token)}
     </fieldset>`;
-  const result = await DialogV2.input({
-    window: { title: `Hybrid Forms: ${actor.name}` },
-    position: { width: 520 },
-    content,
-    ok: { label: "Save", icon: "fa-solid fa-floppy-disk" },
-    rejectClose: false
+  const result = await askForm({
+    title: `Hybrid Forms: ${actor.name}`, content, width: 520, ok: { label: "Save", icon: "fa-solid fa-floppy-disk" }
   });
   if ( !result ) return;
   const data = foundry.utils.expandObject(result);
@@ -257,7 +252,8 @@ export async function configureHybridForms(actor) {
 onTurnStart(async actor => {
   if ( !isBH(actor) || !isHybrid(actor) ) return;
   if ( bhFlag(actor, "lycanRegen") && belowHalf(actor) ) {
-    await heal(actor, Math.max(1, 1 + (actor.system.abilities.con?.mod ?? 0)), "Lycan Regeneration");
+    await heal(actor, Math.max(1, 1 + (actor.system.abilities.con?.mod ?? 0)), "Lycan Regeneration",
+      feature(actor, "ly-advanced-transformation")?.img);
   }
   if ( belowHalf(actor) ) await rollBloodlust(actor);
 });
@@ -272,7 +268,8 @@ async function rollBloodlust(actor) {
     const rolls = await actor.rollSavingThrow({ ability: "wis", target: 8, ...roll }, { configure: false });
     failed = (rolls?.[0]?.total ?? 0) < 8;
   }
-  if ( !failed ) return sayLine(actor, "Bloodlust", `${escape(actor.name)} keeps control.`);
+  const card = { title: "Bloodlust", img: feature(actor, "ly-hybrid-transformation")?.img };
+  if ( !failed ) return sayCard(actor, { ...card, text: `${escape(actor.name)} keeps control.` });
 
   const token = tokenFor(actor);
   const others = sceneTokens().filter(t => (t !== token) && !t.document.hidden && !t.actor.statuses.has("dead")
@@ -282,6 +279,8 @@ async function rollBloodlust(actor) {
   const pick = closest[Math.floor(Math.random() * closest.length)];
   const who = !token || !pick ? "the nearest creature" : `the nearest creature, <strong>${escape(nameOf(pick))}</strong>${
     closest.length > 1 ? ` (picked at random from ${closest.length} that are equally near)` : ""}`;
-  await sayLine(actor, `Bloodlust${cause ? ` (automatic failure while ${cause})` : ""}`,
-    `${escape(actor.name)} must move toward ${who}, and use the Attack action against it.`);
+  await sayCard(actor, {
+    ...card, subtitle: cause ? `Automatic failure while ${cause}` : "",
+    text: `${escape(actor.name)} must move toward ${who}, and use the Attack action against it.`
+  });
 }
